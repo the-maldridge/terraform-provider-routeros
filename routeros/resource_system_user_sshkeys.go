@@ -12,7 +12,8 @@ import (
 	"fingerprint": "SHA256:ABCD..."
     "key-owner":"admin",
     "key-type":"rsa",
-    "user":"admin"
+    "user":"admin",
+    "info":"rgl@example"
   }
 */
 
@@ -60,6 +61,11 @@ func ResourceUserSshKeys() *schema.Resource {
 			Type:        schema.TypeString,
 			Computed:    true,
 			Description: "SSH key fingerprint",
+		},
+		"info": {
+			Type:        schema.TypeString,
+			Computed:    true,
+			Description: "info from the SSH public key (e.g. its trailing comment).",
 		},
 	}
 
