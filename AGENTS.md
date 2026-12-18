@@ -19,7 +19,8 @@ Terraform provider for MikroTik RouterOS (`the-maldridge/routeros`), built on
 
 - `make test` uses a 30s timeout; that only works for unit tests.
 - CI (`.github/workflows/module_testing.yml`) runs acceptance tests against the
-  `vaerhme/routeros:v<ver>` docker image for 7.12, 7.15, 7.16, 7.22, 7.23 and 7.24, after
+  `ghcr.io/the-maldridge/routeros:v<ver>` docker image (built by
+  `the-maldridge/docker-routeros`) for 7.12, 7.15, 7.16, 7.22, 7.23 and 7.24, after
   running `.github/scripts/setup_routeros.go` to prepare the router.
 - `go generate ./...` does two things: `tfplugindocs` (from `main.go`) and
   `tools/drift/main.go` (from `routeros/provider.go`), which rewrites
