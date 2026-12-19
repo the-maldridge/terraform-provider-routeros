@@ -29,12 +29,10 @@ func makeSteps(name string) (res []resource.TestStep) {
 	params := map[string]map[string]string{
 		"API": {
 			"date":           `2030-05-15`,
-			"time":           `17:58:11`,
 			"time_zone_name": `EST`,
 		},
 		"REST": {
 			"date":           `2030-05-17`,
-			"time":           `18:58:11`,
 			"time_zone_name": `UTC`,
 		},
 	}
