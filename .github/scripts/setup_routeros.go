@@ -42,7 +42,8 @@ func main() {
 
 	var err error
 	var client *routeros.Client
-	for i := 0; i < 12; i++ {
+	deadline := time.Now().Add(10 * time.Minute)
+	for i := 0; time.Now().Before(deadline); i++ {
 		log.Printf("Connection attempt #%v... ", i)
 		client, err = routeros.Dial(host+":8728", username, password)
 		if err == nil {
