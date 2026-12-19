@@ -215,6 +215,15 @@ func TerraformResourceDataToMikrotik(s map[string]*schema.Schema, d *schema.Reso
 
 		switch terraformMetadata.Type {
 		case schema.TypeString:
+			// Do not write an optional attribute back to the device when the user
+			// did not set it in the configuration and its value is not being
+			// changed: the device already holds the value, and sending it fails on
+			// RouterOS versions that do not know the parameter (e.g. 'vrf' on
+			// /ip/address, reported as "unknown parameter").
+			if !d.IsNewResource() && !d.HasChange(terraformSnakeName) &&
+				!rawConfig.IsNull() && rawConfig.GetAttr(terraformSnakeName).IsNull() {
+				continue
+			}
 			if _, ok := setUnsetFields[terraformSnakeName]; ok && value.(string) == "" {
 				// Unset
 				item["!"+mikrotikKebabName] = ""
