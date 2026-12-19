@@ -85,7 +85,7 @@ jobs:
 
     services:
       routeros:
-        image: vaerhme/routeros:v${{ matrix.routeros_version }}
+        image: ghcr.io/the-maldridge/routeros:v${{ matrix.routeros_version }}
         ports:
           - 443:443
           - 8728:8728
