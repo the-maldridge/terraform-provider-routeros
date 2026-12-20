@@ -33,10 +33,6 @@
   /container/envs:
     - tf: name
       mt: list
-7.21:
-  /ip/ssh:
-    - tf: always-allow-password-login
-      mt: password-authentication
 7.25:
   /interface/bridge:
     - tf: last_member_interval

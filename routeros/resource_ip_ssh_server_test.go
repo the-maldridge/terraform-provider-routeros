@@ -52,3 +52,78 @@ resource "routeros_ip_ssh_server" "test" {
 }
 `, providerConfig, b, fwd, kSize)
 }
+
+func TestAccIpSSHServerSettingsTest_passwordAuthentication(t *testing.T) {
+	if !testCheckMinVersion(t, "7.21") {
+		t.Logf("Test skipped, the minimum required version is %v", "7.21")
+		return
+	}
+
+	for _, name := range testNames {
+		t.Run(name, func(t *testing.T) {
+			resource.Test(t, resource.TestCase{
+				PreCheck: func() {
+					testAccPreCheck(t)
+					testSetTransportEnv(t, name)
+				},
+				ProviderFactories: testAccProviderFactories,
+				Steps: []resource.TestStep{
+					{
+						Config: testAccIpSSHServerPasswordAuthenticationConfig("no"),
+						Check: resource.ComposeTestCheckFunc(
+							resource.TestCheckResourceAttr(testIpSSHServerSettings, "password_authentication", "no"),
+						),
+					},
+					{
+						Config: testAccIpSSHServerPasswordAuthenticationConfig("yes-if-no-key"),
+						Check: resource.ComposeTestCheckFunc(
+							resource.TestCheckResourceAttr(testIpSSHServerSettings, "password_authentication", "yes-if-no-key"),
+						),
+					},
+				},
+			})
+		})
+	}
+}
+
+func testAccIpSSHServerPasswordAuthenticationConfig(pa string) string {
+	return fmt.Sprintf(`%v
+
+resource "routeros_ip_ssh_server" "test" {
+	strong_crypto           = true
+	password_authentication = "%v"
+}
+`, providerConfig, pa)
+}
+
+func TestCheckIpSSHServerPasswordLogin(t *testing.T) {
+	originalVersion := RouterOSVersion
+	defer func() {
+		RouterOSVersion = originalVersion
+	}()
+
+	tests := []struct {
+		name    string
+		version string
+		oldSet  bool
+		newSet  bool
+		wantErr bool
+	}{
+		{"neither set, unknown version", "", false, false, false},
+		{"old attr, old ROS", "7.20.8", true, false, false},
+		{"old attr, new ROS", "7.21", true, false, true},
+		{"new attr, new ROS", "7.21.1", false, true, false},
+		{"new attr, old ROS", "7.20.8", false, true, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			RouterOSVersion = tt.version
+
+			diags := checkIpSSHServerPasswordLogin(tt.oldSet, tt.newSet)
+			if diags.HasError() != tt.wantErr {
+				t.Fatalf("checkIpSSHServerPasswordLogin() = %v, wantErr %v", diags, tt.wantErr)
+			}
+		})
+	}
+}

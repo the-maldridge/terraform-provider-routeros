@@ -16,7 +16,7 @@ resource "routeros_ip_ssh_server" "test" {
 ### Optional
 
 - `allow_none_crypto` (Boolean, Deprecated) Whether to allow connection if cryptographic algorithms are set to none. The parameter is not available in RouterOS v7.22 and later and is only sent to the router when explicitly configured.
-- `always_allow_password_login` (Boolean, Deprecated) Whether to allow password login at the same time when public key authorization is configured for a user. The parameter is not available in RouterOS v7.22 and later and is only sent to the router when explicitly configured.
+- `always_allow_password_login` (Boolean, Deprecated) Whether to allow password login at the same time when public key authorization is configured for a user. The parameter is not available in RouterOS v7.21 and later, use `password_authentication` instead. It is only sent to the router when explicitly configured.
 - `ciphers` (String) Allow to configure SSH ciphers.
 - `forwarding_enabled` (String) Allows to control which SSH forwarding method to allow:
   * no - SSH forwarding is disabled;
@@ -27,6 +27,7 @@ resource "routeros_ip_ssh_server" "test" {
 - `host_key_type` (String) Select host key type.
 - `known_hosts_trusted_subnets` (Set of String) Subnets whose host keys are trusted by the SSH client. Available in RouterOS starting from version 7.25.
 - `known_hosts_validation` (Boolean) Whether the SSH client verifies host keys. Available in RouterOS starting from version 7.25.
+- `password_authentication` (String) Password login: `yes` (always), `yes-if-no-key` (only for users without a public key) or `no` (never). Available in RouterOS starting from version 7.21.
 - `publickey_authentication_options` (String) Sets public key authentication options.
 The touch-required option causes public key authentication using a FIDO authenticator algorithm to always require the signature to attest that a physically present user explicitlyconfirmed the authentication (usually by touching the authenticator).
 The verify-required option requires a FIDO key signature attest that the user was verified, e.g. via a PIN.
