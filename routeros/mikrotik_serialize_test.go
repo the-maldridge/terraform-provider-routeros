@@ -62,6 +62,7 @@ var (
 )
 
 func Test_mikrotikResourceDataToTerraform(t *testing.T) {
+	setTestRouterOSVersion(t, "7.24")
 
 	testItem := MikrotikItem{".id": "*39", "string": "string12345", "float": "0.01", "int": "10", "bool": "true"}
 
@@ -84,6 +85,7 @@ func Test_mikrotikResourceDataToTerraform(t *testing.T) {
 }
 
 func Test_terraformResourceDataToMikrotik(t *testing.T) {
+	setTestRouterOSVersion(t, "7.24")
 
 	expected := MikrotikItem{"string": "string12345", "float": "0.01", "int": "10", "bool": "yes"}
 
@@ -102,6 +104,7 @@ func Test_terraformResourceDataToMikrotik(t *testing.T) {
 }
 
 func Test_mikrotikResourceDataToTerraformDatasource(t *testing.T) {
+	setTestRouterOSVersion(t, "7.24")
 	testItems := []MikrotikItem{
 		{"string": "string12345", "float": "0.01", "int": "10", "bool": "yes"},
 		{"string": "12345string", "float": "0.02", "int": "20", "bool": "no"},

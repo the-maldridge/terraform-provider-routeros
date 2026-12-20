@@ -10,7 +10,7 @@ endif
 all: docs tfformat compile checksum clean
 
 test:
-	go test -timeout 30s github.com/the-maldridge/terraform-provider-routeros
+	go test -timeout 30s ./routeros
 
 docs:
 	go generate ./...

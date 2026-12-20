@@ -36,13 +36,23 @@ func init() {
 	}
 }
 
+// setTestRouterOSVersionFromEnv takes the version from ROS_VERSION if the router has not reported one.
+// Without either, only unit tests can run, so the calling acceptance test is skipped.
+func setTestRouterOSVersionFromEnv(t *testing.T) {
+	if RouterOSVersion == "" {
+		RouterOSVersion = os.Getenv("ROS_VERSION")
+	}
+
+	if RouterOSVersion == "" && os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
+	}
+}
+
 func testCheckMinVersion(t *testing.T, version string) bool {
 	// version: 6.39.1
 	var current, min uint64
 
-	if RouterOSVersion == "" {
-		RouterOSVersion = os.Getenv("ROS_VERSION")
-	}
+	setTestRouterOSVersionFromEnv(t)
 
 	current, err := parseRouterOSVersion(RouterOSVersion)
 	if err != nil {
@@ -61,9 +71,7 @@ func testCheckMaxVersion(t *testing.T, version string) bool {
 	// version: 6.39.1
 	var current, max uint64
 
-	if RouterOSVersion == "" {
-		RouterOSVersion = os.Getenv("ROS_VERSION")
-	}
+	setTestRouterOSVersionFromEnv(t)
 
 	current, err := parseRouterOSVersion(RouterOSVersion)
 	if err != nil {

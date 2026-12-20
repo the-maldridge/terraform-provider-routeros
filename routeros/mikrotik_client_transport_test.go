@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-routeros/routeros/v3"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 func newApiClient(ctx context.Context, hostUrl, user, pass string, useTLS bool) (*ApiClient, error) {
@@ -59,6 +60,9 @@ func newRestClient(ctx context.Context, hostUrl, user, pass string) *RestClient 
 }
 
 func TestClientTransport_SendRequest(t *testing.T) {
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
+	}
 	testAccPreCheck(t)
 	ctx := context.Background()
 	host := reHost.FindStringSubmatch(os.Getenv("ROS_HOSTURL"))[1]
