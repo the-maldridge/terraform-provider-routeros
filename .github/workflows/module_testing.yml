@@ -55,6 +55,8 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: 1.25
+          # The module cache is restored by the step above.
+          cache: false
         id: go  
   
       - name: Get dependencies
@@ -64,13 +66,21 @@ jobs:
       - name: Build
         run: go build -v .
 
+      # The router is reached on the container's own address: publishing its ports fails
+      # whenever something on the runner already holds one of them.
+      - name: Find the RouterOS container
+        run: |
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ${{ job.services.routeros.id }})
+          test -n "$ip"
+          echo "ROUTEROS_IP=$ip" >> "$GITHUB_ENV"
+
       - name: Preparing RouterOS for testing
         run: |
           go run .github/scripts/setup_routeros.go
         env:
           ROS_USERNAME: admin
           ROS_PASSWORD: ''
-          ROS_IP_ADDRESS: 127.0.0.1
+          ROS_IP_ADDRESS: ${{ env.ROUTEROS_IP }}
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4
@@ -78,7 +88,7 @@ jobs:
       - name: Run client tests
         run: go test -timeout 30m -v ./routeros
         env:
-          ROS_HOSTURL: https://127.0.0.1
+          ROS_HOSTURL: https://${{ env.ROUTEROS_IP }}
           ROS_USERNAME: admin
           ROS_PASSWORD: ''
           ROS_INSECURE: true
@@ -88,10 +98,6 @@ jobs:
     services:
       routeros:
         image: ghcr.io/the-maldridge/routeros:v${{ matrix.routeros_version }}
-        ports:
-          - 443:443
-          - 8728:8728
-          - 8729:8729
         options: >-
           --cap-add=NET_ADMIN
           --entrypoint /routeros/entrypoint_with_four_interfaces.sh
