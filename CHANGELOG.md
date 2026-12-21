@@ -1,3 +1,9 @@
+## [1.100.1-devel.6](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.5...v1.100.1-devel.6) (2026-12-21)
+
+### Bug Fixes
+
+* **logging,tool_email:** add managed and certificate_verification fields ([854f8bf](https://github.com/the-maldridge/terraform-provider-routeros/commit/854f8bf36b9965bd58b4e5c0845d861f8ef125b8))
+
 ## [1.100.1-devel.5](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.4...v1.100.1-devel.5) (2026-12-21)
 
 ### Bug Fixes
