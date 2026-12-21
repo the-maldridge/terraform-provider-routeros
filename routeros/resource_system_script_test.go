@@ -48,3 +48,27 @@ resource "routeros_system_script" "script" {
 }
 `
 }
+
+func TestScriptSourceEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		old  string
+		new  string
+		want bool
+	}{
+		{"identical", ":log info \"a\"\n", ":log info \"a\"\n", true},
+		{"crlf vs lf", ":local a 1\r\n:log info $a\r\n", ":local a 1\n:log info $a\n", true},
+		{"tab vs four spaces", ":if (true) do={\n    :log info \"a\"\n}", ":if (true) do={\n\t:log info \"a\"\n}", true},
+		{"crlf and tabs", ":if (true) do={\r\n    :log info \"a\"\r\n}", ":if (true) do={\n\t:log info \"a\"\n}", true},
+		{"different code", ":log info \"a\"\r\n", ":log info \"b\"\n", false},
+		{"tab vs two spaces", "  :log info \"a\"", "\t:log info \"a\"", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scriptSourceEqual(tt.old, tt.new); got != tt.want {
+				t.Fatalf("scriptSourceEqual(%q, %q) = %v, want %v", tt.old, tt.new, got, tt.want)
+			}
+		})
+	}
+}

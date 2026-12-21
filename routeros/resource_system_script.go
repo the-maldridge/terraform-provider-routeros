@@ -2,6 +2,7 @@ package routeros
 
 import (
 	"context"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -83,6 +84,10 @@ policy = ["ftp", "read", "write"]
 			Type:        schema.TypeString,
 			Required:    true,
 			Description: "Script source code.",
+			// RouterOS returns the source with CRLF line endings and (7.25) tabs as four spaces.
+			DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
+				return scriptSourceEqual(old, new)
+			},
 		},
 	}
 
@@ -139,4 +144,11 @@ func startScript(ctx context.Context, s map[string]*schema.Schema, d *schema.Res
 	}
 
 	return nil
+}
+
+// scriptSourceEqual compares script sources ignoring the changes RouterOS makes on its own:
+// CRLF vs LF line endings and tabs stored as four spaces.
+func scriptSourceEqual(a, b string) bool {
+	normalize := strings.NewReplacer("\r\n", "\n", "\t", "    ")
+	return a == b || normalize.Replace(a) == normalize.Replace(b)
 }
