@@ -1,3 +1,10 @@
+## [1.100.1-devel.7](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.6...v1.100.1-devel.7) (2026-12-21)
+
+### Bug Fixes
+
+* **ip_cloud:** reject ddns_enabled values the RouterOS version does not take ([452b51b](https://github.com/the-maldridge/terraform-provider-routeros/commit/452b51bbdd011fc73dfa95be91723dbb33b30082))
+* **system_script:** ignore line endings and tabs RouterOS changes in source ([269464e](https://github.com/the-maldridge/terraform-provider-routeros/commit/269464e438bdf6f970d6950d1dbc533a1cddf3ce))
+
 ## [1.100.1-devel.6](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.5...v1.100.1-devel.6) (2026-12-21)
 
 ### Bug Fixes
