@@ -76,3 +76,37 @@ resource "routeros_ip_cloud" "test" {
 	}
 	return providerConfig + conf[n]
 }
+
+func TestCheckIpCloudDdnsEnabled(t *testing.T) {
+	originalVersion := RouterOSVersion
+	defer func() {
+		RouterOSVersion = originalVersion
+	}()
+
+	tests := []struct {
+		name    string
+		version string
+		value   string
+		wantErr bool
+	}{
+		{"yes, unknown version", "", "yes", false},
+		{"true, new ROS", "7.25.3", "true", false},
+		{"no, old ROS", "7.16.2", "no", false},
+		{"false, old ROS", "7.16.2", "false", false},
+		{"no, new ROS", "7.17", "no", true},
+		{"false, new ROS", "7.25.3", "false", true},
+		{"auto, new ROS", "7.17", "auto", false},
+		{"auto, old ROS", "7.16.2", "auto", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			RouterOSVersion = tt.version
+
+			diags := checkIpCloudDdnsEnabled(tt.value)
+			if diags.HasError() != tt.wantErr {
+				t.Fatalf("checkIpCloudDdnsEnabled(%q) = %v, wantErr %v", tt.value, diags, tt.wantErr)
+			}
+		})
+	}
+}

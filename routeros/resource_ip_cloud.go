@@ -1,8 +1,10 @@
 package routeros
 
 import (
+	"context"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
@@ -46,7 +48,9 @@ func ResourceIpCloud() *schema.Resource {
 				"authentic MikroTik device. If all is OK, then the MikroTik's Cloud server will create a " +
 				"DDNS record for this device and send a response to the device. Every minute the IP/Cloud " +
 				"service on the router will check if WAN IP address matches the one sent to MikroTik's " +
-				"Cloud server and will send encrypted update to cloud server if IP address changes.",
+				"Cloud server and will send encrypted update to cloud server if IP address changes. " +
+				"RouterOS 7.17 and newer take `yes` or `auto` (DDNS off unless Back To Home is enabled); " +
+				"older versions take `yes` or `no`.",
 			// RouterOS 7.22 and later report this setting as yes/no while older
 			// versions use true/false, so compare normalized values.
 			DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
@@ -136,9 +140,19 @@ func ResourceIpCloud() *schema.Resource {
 	}
 
 	return &schema.Resource{
-		CreateContext: DefaultSystemCreate(resSchema),
-		ReadContext:   DefaultSystemRead(resSchema),
-		UpdateContext: DefaultSystemUpdate(resSchema),
+		CreateContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			if diags := validateIpCloudDdnsEnabled(d); diags.HasError() {
+				return diags
+			}
+			return DefaultSystemCreate(resSchema)(ctx, d, m)
+		},
+		ReadContext: DefaultSystemRead(resSchema),
+		UpdateContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			if diags := validateIpCloudDdnsEnabled(d); diags.HasError() {
+				return diags
+			}
+			return DefaultSystemUpdate(resSchema)(ctx, d, m)
+		},
 		DeleteContext: DefaultSystemDelete(resSchema),
 
 		Importer: &schema.ResourceImporter{
@@ -147,4 +161,37 @@ func ResourceIpCloud() *schema.Resource {
 
 		Schema: resSchema,
 	}
+}
+
+func validateIpCloudDdnsEnabled(d *schema.ResourceData) diag.Diagnostics {
+	if d.GetRawConfig().GetAttr("ddns_enabled").IsNull() {
+		return nil
+	}
+	return checkIpCloudDdnsEnabled(d.Get("ddns_enabled").(string))
+}
+
+// checkIpCloudDdnsEnabled rejects the ddns_enabled value that the router's RouterOS version does not take:
+// RouterOS 7.17 replaced "no" with "auto", and silently ignores "no"/"false" sent through the API.
+func checkIpCloudDdnsEnabled(value string) diag.Diagnostics {
+	v := strings.ToLower(value)
+	off := v == "no" || v == "false"
+	if !off && v != "auto" {
+		return nil
+	}
+
+	atLeast717, err := routerOSVersionAtLeast("7.17")
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	if off && atLeast717 {
+		return diag.Errorf("ddns_enabled = %q is not available in RouterOS 7.17 and newer; use \"auto\" "+
+			"(DDNS off unless Back To Home is enabled)", value)
+	}
+	if v == "auto" && !atLeast717 {
+		return diag.Errorf("ddns_enabled = \"auto\" requires RouterOS 7.17 or newer; use \"no\" on older " +
+			"RouterOS versions")
+	}
+
+	return nil
 }
