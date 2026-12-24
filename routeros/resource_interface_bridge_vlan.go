@@ -1,6 +1,10 @@
 package routeros
 
 import (
+	"maps"
+	"strconv"
+	"strings"
+
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
@@ -87,6 +91,7 @@ func ResourceInterfaceBridgeVlan() *schema.Resource {
 			},
 			Description: "The list of VLAN IDs for certain port configuration. This setting accepts VLAN ID range " +
 				"as well as comma separated values. E.g. `vlan-ids=[\"100-115\",\"120\",\"122\",\"128-130\"]`.",
+			DiffSuppressFunc: sameVlanIds,
 		},
 	}
 
@@ -109,4 +114,39 @@ func ResourceInterfaceBridgeVlan() *schema.Resource {
 			},
 		},
 	}
+}
+
+// sameVlanIds suppresses differences in how a list of VLAN IDs is written. RouterOS reports
+// adjacent IDs as a range, so "20" and "21" come back as "20-21".
+func sameVlanIds(_, _, _ string, d *schema.ResourceData) bool {
+	o, n := d.GetChange("vlan_ids")
+	oldIds, oldOk := expandVlanIds(o.(*schema.Set).List())
+	newIds, newOk := expandVlanIds(n.(*schema.Set).List())
+	return oldOk && newOk && maps.Equal(oldIds, newIds)
+}
+
+// expandVlanIds returns every VLAN ID covered by a list of IDs and ranges. The second result is
+// false if the list is empty or holds something that cannot be expanded.
+func expandVlanIds(list []interface{}) (map[int]struct{}, bool) {
+	ids := map[int]struct{}{}
+	for _, item := range list {
+		for _, part := range strings.Split(item.(string), ",") {
+			first, last, isRange := strings.Cut(strings.TrimSpace(part), "-")
+			if !isRange {
+				last = first
+			}
+			from, err := strconv.Atoi(first)
+			if err != nil {
+				return nil, false
+			}
+			to, err := strconv.Atoi(last)
+			if err != nil || from < 1 || to > 4095 || from > to {
+				return nil, false
+			}
+			for id := from; id <= to; id++ {
+				ids[id] = struct{}{}
+			}
+		}
+	}
+	return ids, len(ids) > 0
 }
