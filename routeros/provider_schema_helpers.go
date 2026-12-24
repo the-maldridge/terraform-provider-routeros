@@ -473,6 +473,10 @@ var (
 		Type:     schema.TypeString,
 		Optional: true,
 		ForceNew: true,
+		// Placement only happens on creation, so removing the argument has nothing to apply.
+		DiffSuppressFunc: func(_, _, new string, _ *schema.ResourceData) bool {
+			return new == ""
+		},
 		Description: `Before which position the rule will be inserted.  
 	> Please check the effect of this option, as it does not work as you think!  
 	> Best way to use in conjunction with a data source. See [example](../data-sources/ip_firewall.md#example-usage).  
