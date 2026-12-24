@@ -1,3 +1,10 @@
+## [1.100.1-devel.8](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.7...v1.100.1-devel.8) (2026-12-24)
+
+### Bug Fixes
+
+* **firewall:** do not replace rules when place_before is removed ([629a140](https://github.com/the-maldridge/terraform-provider-routeros/commit/629a140671ce94dfd2604a72b91ddbaf35994451))
+* **interface_bridge_vlan:** ignore how vlan_ids ranges are written ([6f7eaef](https://github.com/the-maldridge/terraform-provider-routeros/commit/6f7eaef5749e03301fcaaf673bace580e8041b47))
+
 ## [1.100.1-devel.7](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.6...v1.100.1-devel.7) (2026-12-21)
 
 ### Bug Fixes
