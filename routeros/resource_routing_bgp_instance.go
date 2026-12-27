@@ -1,7 +1,12 @@
 package routeros
 
 import (
+	"context"
+	"regexp"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 /*
@@ -17,8 +22,9 @@ import (
 // https://help.mikrotik.com/docs/display/ROS/
 func ResourceRoutingBgpInstance() *schema.Resource {
 	resSchema := map[string]*schema.Schema{
-		MetaResourcePath: PropResourcePath("/routing/bgp/instance"),
-		MetaId:           PropId(Id),
+		MetaResourcePath:   PropResourcePath("/routing/bgp/instance"),
+		MetaId:             PropId(Id),
+		MetaSetUnsetFields: PropSetUnsetFields("multipath"),
 
 		"as": {
 			Type:     schema.TypeString,
@@ -50,10 +56,14 @@ func ResourceRoutingBgpInstance() *schema.Resource {
 		},
 		KeyInactive: PropInactiveRo,
 		KeyName:     PropName("Instance name."),
+		// The number is a string, because a string keeps apart an instance without
+		// multipath and an instance with multipath=0. RouterOS installs one path for
+		// the first and no path for the second, and an integer reads as 0 for both.
 		"multipath": {
-			Type:        schema.TypeBool,
-			Optional:    true,
-			Description: "Whether to install multiple equal-cost BGP paths. Available in RouterOS starting from version 7.22.",
+			Type:         schema.TypeString,
+			Optional:     true,
+			ValidateFunc: validation.StringMatch(regexp.MustCompile(`^[1-9]\d*$`), "a number of 1 or more is expected"),
+			Description:  "Number of equal-cost BGP paths to install. Available in RouterOS starting from version 7.22.",
 		},
 		"router_id": {
 			Type:     schema.TypeString,
@@ -76,12 +86,32 @@ func ResourceRoutingBgpInstance() *schema.Resource {
 
 	return &schema.Resource{
 		CreateContext: DefaultCreate(resSchema),
-		ReadContext:   DefaultRead(resSchema),
+		ReadContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			// RouterOS leaves multipath out of the reply when it is not set, and ResourceRead keeps the value of a
+			// field that is not in the reply.
+			if err := d.Set("multipath", ""); err != nil {
+				return diag.FromErr(err)
+			}
+			return ResourceRead(ctx, resSchema, d, m)
+		},
 		UpdateContext: DefaultUpdate(resSchema),
 		DeleteContext: DefaultDelete(resSchema),
 
 		Importer: &schema.ResourceImporter{
 			StateContext: ImportStateCustomContext(resSchema),
+		},
+
+		SchemaVersion: 1,
+		StateUpgraders: []schema.StateUpgrader{
+			{
+				// Version 0 holds multipath as a boolean, which names no number of paths. The next read sets the number.
+				Type: (&schema.Resource{Schema: resSchema}).CoreConfigSchema().ImpliedType(),
+				Upgrade: func(_ context.Context, rawState map[string]interface{}, _ interface{}) (map[string]interface{}, error) {
+					delete(rawState, "multipath")
+					return rawState, nil
+				},
+				Version: 0,
+			},
 		},
 
 		Schema: resSchema,
