@@ -28,6 +28,13 @@ func TestAccResourceDnsTest_basic(t *testing.T) {
 					{
 						Config: testAccResourceDnsConfig(),
 					},
+					{
+						ResourceName:            testResourceDnsTask,
+						ImportState:             true,
+						ImportStateId:           ".",
+						ImportStateVerify:       true,
+						ImportStateVerifyIgnore: []string{"cache_used"},
+					},
 				},
 			})
 
