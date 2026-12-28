@@ -240,6 +240,12 @@ func TerraformResourceDataToMikrotik(s map[string]*schema.Schema, d *schema.Reso
 		case schema.TypeFloat:
 			item[mikrotikKebabName] = strconv.FormatFloat(value.(float64), 'f', -1, 64)
 		case schema.TypeInt:
+			// The value of a removed number is 0, which is also a valid value.
+			if _, ok := setUnsetFields[terraformSnakeName]; ok && rawConfig.GetAttr(terraformSnakeName).IsNull() {
+				// Unset
+				item["!"+mikrotikKebabName] = ""
+				continue
+			}
 			item[mikrotikKebabName] = strconv.Itoa(value.(int))
 		case schema.TypeBool:
 			// true:  {...,"interfaces":"ether3","passive":"","priority":"128",...}

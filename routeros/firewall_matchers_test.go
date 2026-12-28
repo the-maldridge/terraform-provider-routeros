@@ -44,7 +44,8 @@ func TestFirewallMatchersAreSetUnsetFields(t *testing.T) {
 	}
 }
 
-func TestAccFirewallMatchersTest_clearedOnTheRouter(t *testing.T) {
+// A matcher is cleared on the router first, and then another one is removed from the configuration.
+func TestAccFirewallMatchersTest_cleared(t *testing.T) {
 	for name, path := range firewallResources {
 		chain := "forward"
 		switch {
@@ -53,14 +54,17 @@ func TestAccFirewallMatchersTest_clearedOnTheRouter(t *testing.T) {
 		case strings.HasSuffix(name, "_raw"):
 			chain = "prerouting"
 		}
-		config := providerConfig + fmt.Sprintf(`
+		config := func(dscp string) string {
+			return providerConfig + fmt.Sprintf(`
 resource %q "rule" {
 	action   = "accept"
 	chain    = %q
+	dscp     = %s
 	dst_port = "443"
 	protocol = "tcp"
 }
-`, name, chain)
+`, name, chain, dscp)
+		}
 
 		for _, transport := range testNames {
 			t.Run(name+"/"+transport, func(t *testing.T) {
@@ -74,7 +78,7 @@ resource %q "rule" {
 					CheckDestroy:      testCheckResourceDestroy(path, name),
 					Steps: []resource.TestStep{
 						{
-							Config: config,
+							Config: config("10"),
 							Check:  testCheckResourceExists(name+".rule", path, &rule),
 						},
 						{
@@ -84,7 +88,7 @@ resource %q "rule" {
 									t.Fatal(err)
 								}
 							},
-							Config: config,
+							Config: config("10"),
 							ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 								plancheck.ExpectResourceAction(name+".rule", plancheck.ResourceActionUpdate),
 							}},
@@ -97,6 +101,19 @@ resource %q "rule" {
 									return nil
 								},
 							),
+						},
+						{
+							Config: config("null"),
+							Check: func(s *terraform.State) error {
+								rule = nil
+								if err := testCheckResourceExists(name+".rule", path, &rule)(s); err != nil {
+									return err
+								}
+								if dscp, ok := rule["dscp"]; ok {
+									return fmt.Errorf("the router holds dscp=%q, want no dscp", dscp)
+								}
+								return nil
+							},
 						},
 					},
 				})

@@ -55,6 +55,13 @@ Read this plan before you apply it, because the order and the fields of the rule
 
 If [`routeros_move_items`](docs/resources/move_items.md) also orders these rules, its `sequence` must agree with `place_before`. If they disagree, the plan is never empty.
 
+These releases also set a number, such as the `dscp` of a rule, to 0 when it was removed from the configuration. The rule then matches only DSCP 0, and no plan shows it, because Terraform reads 0 and no value as equal here. Find these rules on the router and clear the field. If a rule must match DSCP 0, leave it out:
+
+```
+/ip/firewall/filter/print where dscp="0"
+/ip/firewall/filter/set [find where dscp="0"] !dscp
+```
+
 ## Upgrading from releases before 1.43
 
 **Note**: In release 1.43, the resource schemas have been changed:

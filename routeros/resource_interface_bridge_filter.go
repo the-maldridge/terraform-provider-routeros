@@ -348,7 +348,13 @@ func ResourceInterfaceBridgeFilter() *schema.Resource {
 			Description:  "Matches the MAC protocol type encapsulated in the VLAN frame.",
 			ValidateFunc: Validation64k,
 		},
-		KeyVlanId: PropVlanIdRw("Matches the VLAN identifier field.", false),
+		// PropVlanIdRw hides the removal of the matcher.
+		KeyVlanId: {
+			Type:         schema.TypeInt,
+			Optional:     true,
+			Description:  "Matches the VLAN identifier field.",
+			ValidateFunc: validation.IntBetween(0, 4094),
+		},
 		"vlan_priority": {
 			Type:         schema.TypeInt,
 			Optional:     true,
