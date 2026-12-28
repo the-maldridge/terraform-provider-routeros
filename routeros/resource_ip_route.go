@@ -1,9 +1,23 @@
 package routeros
 
 import (
+	"context"
+	"errors"
+
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
+
+// routeNeedsGateway rejects a route that has no gateway and is not a blackhole route. RouterOS accepts such a route, but
+// the route is never active.
+func routeNeedsGateway(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	config := d.GetRawConfig()
+	gateway, blackhole := config.GetAttr("gateway"), config.GetAttr("blackhole")
+	if gateway.IsNull() && (blackhole.IsNull() || blackhole.IsKnown() && blackhole.False()) {
+		return errors.New("a route without `gateway` must set `blackhole = true`")
+	}
+	return nil
+}
 
 // ResourceIPRoute
 // https://help.mikrotik.com/docs/spaces/ROS/pages/328084/IP+Routing
@@ -12,21 +26,19 @@ func ResourceIPRoute() *schema.Resource {
 	resSchema := map[string]*schema.Schema{
 		MetaResourcePath: PropResourcePath("/ip/route"),
 		MetaId:           PropId(Id),
+		// RouterOS makes a route a blackhole route when the blackhole parameter is present, whatever its value, and
+		// returns the parameter with an empty value.
+		MetaSetUnsetFields: PropSetUnsetFields("blackhole"),
 
 		"active": {
 			Type:        schema.TypeBool,
 			Computed:    true,
 			Description: "A flag indicates whether the route is elected as Active and eligible to be added to the FIB.",
 		},
-		// If the parameter is present in the request, the MT automatically marks the route as a blackhole.
-		// To solve this problem, let's remove the default value and the parameter will be present in the query
-		// only when explicitly specified in the configuration.
 		"blackhole": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Description: "It's a blackhole route. If you need to cancel route marking, then simply delete the " +
-				"parameter from the configuration of the TF. The value of the parameter (true or false) has no " +
-				"effect on the MT processing logic.",
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Discard the packets that match the route. A blackhole route needs no `gateway`.",
 		},
 		"check_gateway": {
 			Type:         schema.TypeString,
@@ -68,9 +80,10 @@ func ResourceIPRoute() *schema.Resource {
 		},
 		"gateway": {
 			Type:     schema.TypeString,
-			Required: true,
+			Optional: true,
 			Description: "Array of IP addresses or interface names. Specifies which host or interface packets should " +
-				"be sent to (IP | interface | IP%interface | IP@table[, IP | string, [..]]).",
+				"be sent to (IP | interface | IP%interface | IP@table[, IP | string, [..]]). Required, unless " +
+				"`blackhole` is true.",
 		},
 		KeyHwOffloaded: PropHwOffloadedRo,
 		"immediate_gw": {
@@ -136,6 +149,7 @@ func ResourceIPRoute() *schema.Resource {
 		ReadContext:   DefaultRead(resSchema),
 		UpdateContext: DefaultUpdate(resSchema),
 		DeleteContext: DefaultDelete(resSchema),
+		CustomizeDiff: routeNeedsGateway,
 		Importer: &schema.ResourceImporter{
 			StateContext: ImportStateCustomContext(resSchema),
 		},
