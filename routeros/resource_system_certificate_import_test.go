@@ -49,6 +49,58 @@ func TestAccSystemCertificatesTest_import(t *testing.T) {
 	}
 }
 
+// RouterOS trusts an imported certificate by default.
+func TestAccSystemCertificatesTest_importNotTrusted(t *testing.T) {
+	// ROS 7.12.x does not return IDs for created files.
+	if !testCheckMinVersion(t, testFileMinVersion) {
+		t.Logf("Test skipped, the minimum required version is %v", testFileMinVersion)
+		return
+	}
+
+	for _, name := range testNames {
+		t.Run(name, func(t *testing.T) {
+			var cert MikrotikItem
+
+			resource.Test(t, resource.TestCase{
+				PreCheck: func() {
+					testAccPreCheck(t)
+					testSetTransportEnv(t, name)
+				},
+				ProviderFactories: testAccProviderFactories,
+				CheckDestroy:      testCheckResourceDestroy("/certificate", "routeros_system_certificate"),
+				Steps: []resource.TestStep{
+					{
+						PreConfig: func() { testSystemCertificatesUploadFiles(t) },
+						Config: providerConfig + `
+data "routeros_x509" "cert" {
+	data = <<EOT
+` + testSystemCertificatesImportCert + `EOT
+}
+
+resource "routeros_system_certificate" "external" {
+	name        = "not-trusted.crt"
+	common_name = data.routeros_x509.cert.common_name
+	trusted     = false
+	import {
+		cert_file_name = "external.crt"
+		key_file_name  = "external.key"
+		passphrase     = "11111111"
+	}
+}
+`,
+						Check: resource.ComposeTestCheckFunc(
+							testCheckResourceExists(testSystemCertificatesImportAddress, "/certificate", &cert),
+							testCheckMikrotikItemAttr(testSystemCertificatesImportAddress, &cert, "trusted", "false"),
+							testCheckMikrotikItemAttr(testSystemCertificatesImportAddress, &cert, "private-key", "true"),
+							resource.TestCheckResourceAttr(testSystemCertificatesImportAddress, "trusted", "false"),
+						),
+					},
+				},
+			})
+		})
+	}
+}
+
 const testSystemCertificatesImportCert = `-----BEGIN CERTIFICATE-----
 MIIBlTCCATugAwIBAgIINLsws71B5zIwCgYIKoZIzj0EAwIwHzEdMBsGA1UEAwwU
 RXh0ZXJuYWwgQ2VydGlmaWNhdGUwHhcNMjQwNTE3MjEyOTUzWhcNMjUwNTE3MjEy

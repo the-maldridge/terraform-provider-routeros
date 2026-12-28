@@ -3,6 +3,7 @@ package routeros
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/hashicorp/go-uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -446,8 +447,21 @@ func ResourceSystemCertificate() *schema.Resource {
 			params["passphrase"] = passwd.(string)
 		}
 
+		// RouterOS trusts an imported certificate by default. Before RouterOS 7.15, the import cannot change that.
+		trusted := MikrotikItem{}
+		if !d.GetRawConfig().GetAttr("trusted").IsNull() {
+			trusted["trusted"] = BoolToMikrotikJSON(d.Get("trusted").(bool))
+		}
+		importTakesTrusted, err := routerOSVersionAtLeast("7.15")
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if importTakesTrusted {
+			maps.Copy(params, trusted)
+		}
+
 		// Import certificate
-		err := m.(Client).SendRequest(crudImport, resUrl, params, nil)
+		err = m.(Client).SendRequest(crudImport, resUrl, params, nil)
 		if err != nil {
 			return diag.FromErr(err)
 		}
@@ -482,6 +496,13 @@ func ResourceSystemCertificate() *schema.Resource {
 			d.SetId(retId)
 		default:
 			return diag.Errorf("more than one resource found: name=%v", certName)
+		}
+
+		if len(trusted) > 0 && !importTakesTrusted {
+			_, err := UpdateItem(&ItemId{Id, d.Id()}, resSchema[MetaResourcePath].Default.(string), trusted, m.(Client))
+			if err != nil {
+				return diag.FromErr(err)
+			}
 		}
 
 		return ResourceRead(ctx, resSchema, d, m)
