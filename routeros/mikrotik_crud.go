@@ -64,6 +64,22 @@ func ReadItems(id *ItemId, resourcePath string, c Client) (*[]MikrotikItem, erro
 	return &res, err
 }
 
+// configuredItems removes the dynamic items from the result of a lookup by name when the result also holds an item that
+// is not dynamic. RouterOS 7.19 and later list a dynamic row in /ip/service, with the name of the service, for each
+// connection to that service.
+func configuredItems(items []MikrotikItem) []MikrotikItem {
+	var configured []MikrotikItem
+	for _, item := range items {
+		if item[KeyDynamic] != "true" {
+			configured = append(configured, item)
+		}
+	}
+	if len(configured) == 0 {
+		return items
+	}
+	return configured
+}
+
 func ReadItemsFiltered(filter []string, resourcePath string, c Client) (*[]MikrotikItem, error) {
 	if resourcePath == "" {
 		return nil, errEmptyPath
