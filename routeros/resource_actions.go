@@ -252,6 +252,10 @@ func ResourceRead(ctx context.Context, s map[string]*schema.Schema, d *schema.Re
 		return nil
 	}
 
+	if err := clearSetUnsetFields(s, d); err != nil {
+		return diag.FromErr(err)
+	}
+
 	d.SetId((*res)[0].GetID(metadata.IdType))
 
 	diags := MikrotikResourceDataToTerraform((*res)[0], s, d)
@@ -292,6 +296,25 @@ func readPlacement(d *schema.ResourceData, anchor, path string, c Client) error 
 
 	misplacedItems.Store(placedItem{c, path, d.Id()}, nil)
 	return d.Set(KeyPlaceBefore, "")
+}
+
+// clearSetUnsetFields clears the set/unset fields in the state before a read. RouterOS leaves a field that is not set
+// out of its reply, and the read keeps the old value of a field that is not in the reply.
+func clearSetUnsetFields(s map[string]*schema.Schema, d *schema.ResourceData) error {
+	fields, ok := s[MetaSetUnsetFields]
+	if !ok {
+		return nil
+	}
+
+	for name := range loadSkipFields(fields.Default.(string)) {
+		if _, ok := s[name]; !ok {
+			continue
+		}
+		if err := d.Set(name, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ResourceUpdate Updating the resource in accordance with the TF Schema.
@@ -367,6 +390,10 @@ func SystemResourceRead(ctx context.Context, s map[string]*schema.Schema, d *sch
 	res := MikrotikItem{}
 	err := m.(Client).SendRequest(crudRead, &URL{Path: metadata.Path}, nil, &res)
 	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	if err := clearSetUnsetFields(s, d); err != nil {
 		return diag.FromErr(err)
 	}
 

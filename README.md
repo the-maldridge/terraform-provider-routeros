@@ -42,7 +42,16 @@ After the upgrade, the plan shows `place_before` for each rule that stands after
     }
 ```
 
-Read this plan before you apply it, because the order of the rules decides which traffic the router accepts. To keep the current order, remove `place_before` from the rule.
+The plan also shows a field that was cleared on the router, such as the `dst_port` of a firewall rule. Earlier releases showed no change for it. The apply sets the field again:
+
+```
+  # routeros_ip_firewall_filter.accept_https will be updated in-place
+  ~ resource "routeros_ip_firewall_filter" "accept_https" {
+      + dst_port = "443"
+    }
+```
+
+Read this plan before you apply it, because the order and the fields of the rules decide which traffic the router accepts. To keep the current order, remove `place_before` from the rule.
 
 If [`routeros_move_items`](docs/resources/move_items.md) also orders these rules, its `sequence` must agree with `place_before`. If they disagree, the plan is never empty.
 
