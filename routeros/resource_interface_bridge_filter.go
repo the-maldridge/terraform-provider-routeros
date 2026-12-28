@@ -185,10 +185,9 @@ func ResourceInterfaceBridgeFilter() *schema.Resource {
 				"rate[/time],burst:mode.",
 		},
 		"log": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Add a message to the system log.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Add a message to the system log.",
 		},
 		"log_prefix": {
 			Type:     schema.TypeString,
