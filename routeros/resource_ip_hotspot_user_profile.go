@@ -1,6 +1,10 @@
 package routeros
 
 import (
+	"context"
+	"maps"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
@@ -38,6 +42,13 @@ import (
 
 // https://wiki.mikrotik.com/wiki/Manual:IP/Hotspot/User#User_Profile
 func ResourceIpHotspotUserProfile() *schema.Resource {
+	// TimeEqual hides every change of a field that is not in the configuration, also the change to the default.
+	timeWithDefault := func(standard string) schema.SchemaDiffSuppressFunc {
+		return func(k, old, new string, d *schema.ResourceData) bool {
+			return new != standard && TimeEqual(k, old, new, d)
+		}
+	}
+
 	resSchema := map[string]*schema.Schema{
 		MetaResourcePath:   PropResourcePath("/ip/hotspot/user/profile"),
 		MetaId:             PropId(Id),
@@ -46,6 +57,7 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 		"add_mac_cookie": {
 			Type:        schema.TypeBool,
 			Optional:    true,
+			Default:     true,
 			Description: "Allows to add mac cookie for users.",
 		},
 		"address_list": {
@@ -57,6 +69,7 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 		"address_pool": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Default:  "none",
 			Description: "IP pool name from which the user will get IP. When user has improper network settings configuration " +
 				"on the computer, HotSpot server makes translation and assigns correct IP address from the pool instead " +
 				"of incorrect one.",
@@ -96,11 +109,11 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 		"idle_timeout": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Default:  "none",
 			Description: "Maximal period of inactivity for authorized HotSpot clients. Timer is counting, when there " +
 				"is no traffic coming from that client and going through the router, for example computer is switched " +
 				"off. User is logged out, dropped of the host list, the address used by the user is freed, when timeout " +
 				"is reached.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"incoming_filter": {
 			Type:     schema.TypeString,
@@ -122,15 +135,17 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 		"keepalive_timeout": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Default:  "2m",
 			Description: "Keepalive timeout for authorized HotSpot clients. Used to detect, that the computer of the " +
 				"client is alive and reachable. User is logged out, when timeout value is reached.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: timeWithDefault("2m"),
 		},
 		"mac_cookie_timeout": {
 			Type:             schema.TypeString,
 			Optional:         true,
+			Default:          "3d",
 			Description:      "Selects mac-cookie timeout from last login or logout. Read more>>.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: timeWithDefault("3d"),
 		},
 		KeyName: PropName("Descriptive name of the profile."),
 		"on_login": {
@@ -198,33 +213,57 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 		"session_timeout": {
 			Type:             schema.TypeString,
 			Optional:         true,
+			Default:          "0s",
 			Description:      "Allowed session time for client. After this time, the user is logged out unconditionally.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: timeWithDefault("0s"),
 		},
 		"shared_users": {
-			Type:             schema.TypeString, // Maybe "unlimited".
-			Optional:         true,
-			Description:      "Allowed number of simultaneously logged in users with the same HotSpot username.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeString, // Maybe "unlimited".
+			Optional:    true,
+			Default:     "1",
+			Description: "Allowed number of simultaneously logged in users with the same HotSpot username.",
 		},
 		"status_autorefresh": {
 			Type:             schema.TypeString,
 			Optional:         true,
+			Default:          "1m",
 			Description:      "HotSpot status page autorefresh interval.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: timeWithDefault("1m"),
 		},
 		"transparent_proxy": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Use transparent HTTP proxy for the authorized users of this profile.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Default:     false,
+			Description: "Use transparent HTTP proxy for the authorized users of this profile.",
 		},
 	}
 
+	// RouterOS turns add-mac-cookie on when a request holds mac-cookie-timeout.
+	withoutCookie := maps.Clone(resSchema)
+	withoutCookie[MetaSkipFields] = PropSkipFields("mac_cookie_timeout")
+	requestSchema := func(d *schema.ResourceData) map[string]*schema.Schema {
+		if d.Get("add_mac_cookie").(bool) {
+			return resSchema
+		}
+		return withoutCookie
+	}
+
 	return &schema.Resource{
-		CreateContext: DefaultCreate(resSchema),
-		ReadContext:   DefaultRead(resSchema),
-		UpdateContext: DefaultUpdate(resSchema),
+		CreateContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			return ResourceCreate(ctx, requestSchema(d), d, m)
+		},
+		ReadContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			// RouterOS does not return address-pool=none, session-timeout=0s, and the timeout of a cookie that is off.
+			for _, field := range []string{"address_pool", "mac_cookie_timeout", "session_timeout"} {
+				if err := d.Set(field, resSchema[field].Default); err != nil {
+					return diag.FromErr(err)
+				}
+			}
+			return ResourceRead(ctx, resSchema, d, m)
+		},
+		UpdateContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+			return ResourceUpdate(ctx, requestSchema(d), d, m)
+		},
 		DeleteContext: DefaultDelete(resSchema),
 
 		Importer: &schema.ResourceImporter{
