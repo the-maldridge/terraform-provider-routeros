@@ -175,10 +175,9 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 			Description: "Packet mark put on outgoing packets from every user of this profile.",
 		},
 		"parent_queue": {
-			Type:             schema.TypeString,
-			Optional:         true,
-			Description:      "",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "",
 		},
 		"queue_type": {
 			Type:        schema.TypeString,
@@ -187,7 +186,6 @@ func ResourceIpHotspotUserProfile() *schema.Resource {
 			ValidateFunc: validation.StringInSlice([]string{"default", "default-small", "ethernet-default",
 				"hotspot-default", "multi-queue-ethernet-default", "only-hardware-queue", "pcq-download-default",
 				"pcq-upload-default", "synchronous-default", "wireless-default"}, false),
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"rate_limit": {
 			Type:     schema.TypeString,
