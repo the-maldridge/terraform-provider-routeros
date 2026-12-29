@@ -30,6 +30,7 @@ provider "routeros" {
 
 func init() {
 	testAccProvider = Provider()
+	trackApiConnections(testAccProvider)
 	testAccProviderFactories = map[string]func() (*schema.Provider, error){
 		"routeros": func() (*schema.Provider, error) {
 			return testAccProvider, nil
@@ -141,6 +142,7 @@ func testSetTransportEnv(t *testing.T, testName string) {
 		t.Fatal("Unsupported test name format. The test must have the suffix API or REST.")
 	}
 
+	closeApiConnectionsAfter(t)
 }
 
 func testAccPreCheck(t *testing.T) {
