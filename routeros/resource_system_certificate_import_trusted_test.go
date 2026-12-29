@@ -53,8 +53,16 @@ func (c *certificateImportTestClient) SendRequest(method crudMethod, url *URL, i
 	return nil
 }
 
-// createCertificate plans and applies a new certificate.
+// createCertificate plans and applies a new certificate, which must work.
 func createCertificate(t *testing.T, client Client, config cty.Value) {
+	t.Helper()
+	for _, d := range applyCertificate(t, client, config) {
+		t.Fatalf("apply: %v %v", d.Summary, d.Detail)
+	}
+}
+
+// applyCertificate plans a new certificate, which must work, and returns the diagnostics of the apply.
+func applyCertificate(t *testing.T, client Client, config cty.Value) []*tfprotov5.Diagnostic {
 	t.Helper()
 	provider := NewProvider()
 	provider.SetMeta(client)
@@ -84,9 +92,7 @@ func createCertificate(t *testing.T, client Client, config cty.Value) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range apply.Diagnostics {
-		t.Fatalf("apply: %v %v", d.Summary, d.Detail)
-	}
+	return apply.Diagnostics
 }
 
 func TestSystemCertificateImportAppliesTrusted(t *testing.T) {
