@@ -1,16 +1,87 @@
 package routeros
 
 import (
+	"context"
+
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
+
+var bridgeDefaults = versionDefaults{
+	{values: map[string]interface{}{
+		"add_dhcp_option82":       false,
+		"ageing_time":             "5m",
+		"arp":                     "enabled",
+		"arp_timeout":             "auto",
+		"auto_mac":                true,
+		"dhcp_snooping":           false,
+		"disabled":                false,
+		"ether_type":              "0x8100",
+		"fast_forward":            true,
+		"forward_delay":           "15s",
+		"frame_types":             "admit-all",
+		"igmp_snooping":           false,
+		"igmp_version":            2,
+		"ingress_filtering":       true,
+		"last_member_interval":    "1s",
+		"last_member_query_count": 2,
+		"max_hops":                20,
+		"max_message_age":         "20s",
+		"membership_interval":     "4m20s",
+		"mld_version":             1,
+		"mtu":                     "auto",
+		"multicast_querier":       false,
+		"multicast_router":        "temporary-query",
+		"priority":                "0x8000",
+		"protocol_mode":           "rstp",
+		"pvid":                    1,
+		"querier_interval":        "4m15s",
+		"query_interval":          "2m5s",
+		"query_response_interval": "10s",
+		"startup_query_count":     2,
+		"startup_query_interval":  "31s250ms",
+		"transmit_hold_count":     6,
+		"vlan_filtering":          false,
+	}},
+	{since: "7.13", values: map[string]interface{}{
+		"port_cost_mode": "long",
+	}},
+	{since: "7.15", values: map[string]interface{}{
+		"mvrp": false,
+	}},
+	{since: "7.16", values: map[string]interface{}{
+		"forward_reserved_addresses": false,
+		"max_learned_entries":        "auto",
+	}},
+	{since: "7.22", values: map[string]interface{}{
+		"mlag_heartbeat": "5s",
+		"mlag_peer_port": "none",
+		"mlag_priority":  128,
+		"ra_guard":       false,
+	}},
+	{since: "7.23", values: map[string]interface{}{
+		"add_dhcp_option82": nil,
+		"dhcpv6_snooping":   false,
+	}},
+	{since: "7.24", values: map[string]interface{}{
+		"querier_uses_bridge_address": true,
+	}},
+	{since: "7.25", values: map[string]interface{}{
+		"arp_inspection":     false,
+		"ip_source_guard":    false,
+		"mlag_init_delay":    "1m",
+		"mlag_lacp_fallback": true,
+	}},
+}
 
 // ResourceInterfaceBridge https://wiki.mikrotik.com/wiki/Manual:Interface/Bridge
 func ResourceInterfaceBridge() *schema.Resource {
 	resSchema := map[string]*schema.Schema{
 		MetaResourcePath: PropResourcePath("/interface/bridge"),
 		MetaId:           PropId(Id),
+		MetaSetUnsetFields: PropSetUnsetFields("dhcp_agent_circuit_id", "dhcp_agent_remote_id", "dhcpv6_agent_circuit_id",
+			"dhcpv6_agent_remote_id"),
 
 		KeyActualMtu: PropActualMtuRo,
 		"add_dhcp_option82": {
@@ -20,29 +91,32 @@ func ResourceInterfaceBridge() *schema.Resource {
 				"packets. Can be used together with Option-82 capable DHCP server to assign IP addresses and implement " +
 				"policies. This property only has effect when dhcp-snooping is set to yes. The parameter was removed in " +
 				"RouterOS v7.23, use `dhcp_agent_circuit_id` and `dhcp_agent_remote_id` instead.",
-			RequiredWith:     []string{"dhcp_snooping"},
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			Deprecated:       DeprecatedInfo("7.23"),
+			RequiredWith: []string{"dhcp_snooping"},
+			Computed:     true,
+			Deprecated:   DeprecatedInfo("7.23"),
 		},
 		"admin_mac": {
-			Type:        schema.TypeString,
-			Computed:    true,
-			Optional:    true,
-			Description: "Static MAC address of the bridge. This property only has effect when auto-mac is set to no.",
+			Type:     schema.TypeString,
+			Computed: true,
+			Optional: true,
+			Description: "Static MAC address of the bridge. This property only has effect when auto-mac is set to no. " +
+				"If neither `admin_mac` nor `auto_mac` is in the configuration, the bridge keeps the MAC address that " +
+				"it has on the router. If you remove both, RouterOS selects the MAC address.",
 		},
 		"ageing_time": {
 			Type:             schema.TypeString,
 			Optional:         true,
+			Computed:         true,
 			Description:      "How long a host's information will be kept in the bridge database.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 		},
-		KeyArp:        PropArpRw,
-		KeyArpTimeout: PropArpTimeoutRw,
+		KeyArp:        withVersionDefault(PropArpRw),
+		KeyArpTimeout: withVersionDefault(PropArpTimeoutRw),
 		"arp_inspection": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Whether to enable dynamic ARP inspection, which validates ARP packets on untrusted ports (see `trusted_arp` of the bridge port). Available in RouterOS starting from version 7.25.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Whether to enable dynamic ARP inspection, which validates ARP packets on untrusted ports (see `trusted_arp` of the bridge port). Available in RouterOS starting from version 7.25.",
+			Computed:    true,
 		},
 		"auto_mac": {
 			Type:     schema.TypeBool,
@@ -50,59 +124,52 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Description: "Automatically select one MAC address of bridge ports as a bridge MAC address, bridge MAC " +
 				"will be chosen from the first added bridge port. After a device reboot, the bridge MAC " +
 				"can change depending on the port-number.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		KeyComment: PropCommentRw,
 		"dhcp_agent_circuit_id": {
 			Type:     schema.TypeString,
 			Optional: true,
-			Computed: true,
 			Description: "DHCP Option-82 Agent Circuit ID added to DHCP packets. This property only has effect when " +
 				"dhcp-snooping is set to yes. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"dhcp_agent_remote_id": {
 			Type:     schema.TypeString,
 			Optional: true,
-			Computed: true,
 			Description: "DHCP Option-82 Agent Remote ID added to DHCP packets. This property only has effect when " +
 				"dhcp-snooping is set to yes. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"dhcp_snooping": {
 			Type:     schema.TypeBool,
 			Optional: true,
+			Computed: true,
 		},
 		"dhcpv6_agent_circuit_id": {
 			Type:     schema.TypeString,
 			Optional: true,
-			Computed: true,
 			Description: "DHCPv6 relay agent Interface-ID (circuit ID) added to DHCPv6 packets. This property only has " +
 				"effect when dhcpv6-snooping is set to yes. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"dhcpv6_agent_remote_id": {
 			Type:     schema.TypeString,
 			Optional: true,
-			Computed: true,
 			Description: "DHCPv6 relay agent Remote-ID added to DHCPv6 packets. This property only has effect when " +
 				"dhcpv6-snooping is set to yes. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"dhcpv6_snooping": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Enables DHCPv6 snooping on the bridge. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Enables DHCPv6 snooping on the bridge. Available in RouterOS starting from version 7.23.",
+			Computed:    true,
 		},
-		KeyDisabled: PropDisabledRw,
+		KeyDisabled: withVersionDefault(PropDisabledRw),
 		KeyDynamic:  PropDynamicRo,
 		"ether_type": {
-			Type:             schema.TypeString,
-			Optional:         true,
-			Description:      "This property only has effect when vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.StringInSlice([]string{"0x9100", "0x8100", "0x88a8"}, false),
+			Type:         schema.TypeString,
+			Optional:     true,
+			Computed:     true,
+			Description:  "This property only has effect when vlan-filtering is set to yes.",
+			ValidateFunc: validation.StringInSlice([]string{"0x9100", "0x8100", "0x88a8"}, false),
 		},
 		"fast_forward": {
 			Type:     schema.TypeBool,
@@ -112,23 +179,24 @@ func ResourceInterfaceBridge() *schema.Resource {
 		"forward_delay": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Computed: true,
 			Description: "Time which is spent during the initialization phase of the bridge interface " +
 				"(i.e., after router startup or enabling the interface) in listening/learning state before the " +
 				"bridge will start functioning normally.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 		},
 		"forward_reserved_addresses": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "An option whether to forward IEEE reserved multicast MAC addresses that are in the `01:80:C2:00:00:0x` range. This option is available in RouterOS starting from version 7.16.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "An option whether to forward IEEE reserved multicast MAC addresses that are in the `01:80:C2:00:00:0x` range. This option is available in RouterOS starting from version 7.16.",
+			Computed:    true,
 		},
 		"frame_types": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Computed: true,
 			Description: "Specifies allowed frame types on a bridge port. This property only has effect when " +
 				"vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 			ValidateFunc: validation.StringInSlice([]string{"admit-all", "admit-only-untagged-and-priority-tagged",
 				"admit-only-vlan-tagged"}, false),
 		},
@@ -137,7 +205,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Optional: true,
 			Description: "Enables multicast group and port learning to prevent multicast traffic from flooding all " +
 				"interfaces in a bridge.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"igmp_version": {
 			Type:     schema.TypeInt,
@@ -145,26 +213,25 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Selects the IGMP version in which IGMP general membership queries will be generated. " +
 				"This property only has effect when igmp-snooping is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.IntInSlice([]int{2, 3}),
-			RequiredWith:     []string{"igmp_snooping"},
+			ValidateFunc: validation.IntInSlice([]int{2, 3}),
+			RequiredWith: []string{"igmp_snooping"},
 		},
 		"ingress_filtering": {
 			Type:     schema.TypeBool,
 			Optional: true,
+			Computed: true,
 			Description: "Enables or disables VLAN ingress filtering, which checks if the ingress port is a member " +
 				"of the received VLAN ID in the bridge VLAN table. Should be used with frame-types to specify if " +
 				"the ingress traffic should be tagged or untagged. This property only has effect when " +
 				"vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			RequiredWith:     []string{"vlan_filtering"},
+			RequiredWith: []string{"vlan_filtering"},
 		},
 		KeyL2Mtu: PropL2MtuRo,
 		"ip_source_guard": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Whether to enable IP source guard, which drops traffic with unknown source addresses on untrusted ports. Available in RouterOS starting from version 7.25.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Whether to enable IP source guard, which drops traffic with unknown source addresses on untrusted ports. Available in RouterOS starting from version 7.25.",
+			Computed:    true,
 		},
 		"last_member_interval": {
 			Type:     schema.TypeString,
@@ -174,7 +241,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 				"then a IGMP Snooping enabled bridge will send a IGMP query to make sure that no devices has " +
 				"subscribed to a certain multicast stream on a bridge port. RouterOS 7.25 renamed the parameter to " +
 				"`last-member-query-interval`, which the provider handles automatically.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping"},
 		},
 		"last_member_query_count": {
@@ -183,32 +250,36 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "How many times should last-member-interval pass until a IGMP Snooping bridge will stop " +
 				"forwarding a certain multicast stream. This property only has effect when igmp-snooping is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			RequiredWith:     []string{"igmp_snooping"},
+			RequiredWith: []string{"igmp_snooping"},
 		},
 		KeyMacAddress: PropMacAddressRo,
-		KeyManaged:    PropManagedRo,
+		"mac_configured": {
+			Type:     schema.TypeBool,
+			Computed: true,
+			Description: "Whether `admin_mac` or `auto_mac` is in the configuration. The provider uses it to see that " +
+				"they were removed.",
+		},
+		KeyManaged: PropManagedRo,
 		"max_hops": {
 			Type:     schema.TypeInt,
 			Optional: true,
 			Computed: true,
 			Description: "Bridge count which BPDU can pass in a MSTP enabled network in the same region before BPDU " +
 				"is being ignored. This property only has effect when protocol-mode is set to mstp.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.IntBetween(6, 40),
+			ValidateFunc: validation.IntBetween(6, 40),
 		},
 		"max_learned_entries": {
-			Type:             schema.TypeString,
-			Optional:         true,
-			Description:      "An option to set the maximum number of learned hosts for the bridge interface. This option is available in RouterOS starting from version 7.16.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "An option to set the maximum number of learned hosts for the bridge interface. This option is available in RouterOS starting from version 7.16.",
+			Computed:    true,
 		},
 		"max_message_age": {
 			Type:     schema.TypeString,
 			Optional: true,
 			Description: "Changes the Max Age value in BPDU packets, which is transmitted by the root bridge. " +
 				"This property only has effect when protocol-mode is set to stp or rstp. Value: 6s..40s",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"membership_interval": {
 			Type:     schema.TypeString,
@@ -216,7 +287,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Amount of time after an entry in the Multicast Database (MDB) is removed if a IGMP membership " +
 				"report is not received on a certain port. This property only has effect when igmp-snooping is set to yes.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping"},
 		},
 		"mld_version": {
@@ -225,9 +296,8 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Selects the MLD version. Version 2 adds support for source-specific multicast. This " +
 				"property only has effect when RouterOS IPv6 package is enabled and igmp-snooping is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.IntInSlice([]int{1, 2}),
-			RequiredWith:     []string{"igmp_snooping"},
+			ValidateFunc: validation.IntInSlice([]int{1, 2}),
+			RequiredWith: []string{"igmp_snooping"},
 		},
 		"mtu": {
 			Type:     schema.TypeString,
@@ -237,11 +307,12 @@ func ResourceInterfaceBridge() *schema.Resource {
 				"port L2MTU. If a new bridge port is added with L2MTU which is smaller than the actual-mtu " +
 				"of the bridge (set by the mtu property), then manually set value will be ignored and the bridge " +
 				"will act as if mtu=auto is set.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"multicast_querier": {
 			Type:     schema.TypeBool,
 			Optional: true,
+			Computed: true,
 			Description: "Multicast querier generates IGMP general membership queries to which all IGMP capable " +
 				"devices respond with an IGMP membership report, usually a PIM (multicast) router or IGMP proxy " +
 				"generates these queries. This property only has an effect when igmp-snooping is set to yes. " +
@@ -265,8 +336,8 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Type:     schema.TypeBool,
 			Optional: true,
 			//Default:          false,
-			Description:      "Enables MVRP for bridge (available since RouterOS 7.15). It ensures that the MAC address 01:80:C2:00:00:21 is trapped and not forwarded, the vlan-filtering must be enabled.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Description: "Enables MVRP for bridge (available since RouterOS 7.15). It ensures that the MAC address 01:80:C2:00:00:21 is trapped and not forwarded, the vlan-filtering must be enabled.",
+			Computed:    true,
 		},
 		KeyName: PropNameForceNewRw,
 		"mlag_heartbeat": {
@@ -274,14 +345,14 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Optional:         true,
 			Computed:         true,
 			Description:      "Bridge-level MLAG heartbeat interval. Available in RouterOS starting from version 7.22.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 		},
 		"mlag_init_delay": {
 			Type:             schema.TypeString,
 			Optional:         true,
 			Description:      "Bridge-level MLAG initialization delay, 1m..1h. Available in RouterOS starting from version 7.25.",
 			Computed:         true,
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 		},
 		"mlag_lacp_fallback": {
 			Type:        schema.TypeBool,
@@ -296,42 +367,41 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Description: "Bridge-level MLAG peer port. Available in RouterOS starting from version 7.22.",
 		},
 		"mlag_priority": {
-			Type:             schema.TypeInt,
-			Optional:         true,
-			Computed:         true,
-			Description:      "Bridge-level MLAG priority. Available in RouterOS starting from version 7.22.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeInt,
+			Optional:    true,
+			Computed:    true,
+			Description: "Bridge-level MLAG priority. Available in RouterOS starting from version 7.22.",
 		},
 		"port_cost_mode": {
-			Type:             schema.TypeString,
-			Optional:         true,
-			Description:      "An option that changes the port path cost and internal path cost mode for bridged ports, utilizing automatic values based on interface speed.",
-			ValidateFunc:     validation.StringInSlice([]string{"long", "short"}, false),
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:         schema.TypeString,
+			Optional:     true,
+			Description:  "An option that changes the port path cost and internal path cost mode for bridged ports, utilizing automatic values based on interface speed.",
+			ValidateFunc: validation.StringInSlice([]string{"long", "short"}, false),
+			Computed:     true,
 		},
 		"priority": {
 			Type:     schema.TypeString,
 			Optional: true,
 			Description: "Bridge priority, used by STP to determine root bridge, used by MSTP to determine CIST " +
 				"and IST regional root bridge. This property has no effect when protocol-mode is set to none.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"protocol_mode": {
 			Type:     schema.TypeString,
 			Optional: true,
 			Description: "Select Spanning tree protocol (STP) or Rapid spanning tree protocol (RSTP) to ensure a " +
 				"loop-free topology for any bridged LAN.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.StringInSlice([]string{"none", "rstp", "stp", "mstp"}, false),
+			Computed:     true,
+			ValidateFunc: validation.StringInSlice([]string{"none", "rstp", "stp", "mstp"}, false),
 		},
 		"pvid": {
 			Type:     schema.TypeInt,
 			Optional: true,
+			Computed: true,
 			Description: "Port VLAN ID (pvid) specifies which VLAN the untagged ingress traffic is assigned to. " +
 				"It applies e.g. to frames sent from bridge IP and destined to a bridge port. " +
 				"This property only has effect when vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.IntBetween(1, 4094),
+			ValidateFunc: validation.IntBetween(1, 4094),
 		},
 		"querier_interval": {
 			Type:     schema.TypeString,
@@ -339,7 +409,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Used to change the interval how often a bridge checks if it is the active multicast " +
 				"querier. This property only has effect when igmp-snooping and multicast-querier is set to yes.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
 		},
 		"query_interval": {
@@ -348,7 +418,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Used to change the interval how often IGMP general membership queries are sent out. " +
 				"This property only has effect when igmp-snooping and multicast-querier is set to yes.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
 		},
 		"query_response_interval": {
@@ -357,7 +427,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Computed: true,
 			Description: "Interval in which a IGMP capable device must reply to a IGMP query with a IGMP membership " +
 				"report. This property only has effect when igmp-snooping and multicast-querier is set to yes.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
 		},
 		"querier_uses_bridge_address": {
@@ -366,15 +436,15 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Description: "Whether to use the bridge interface source IP address as the source address of the " +
 				"generated queries. This property only has effect when igmp-snooping and multicast-querier is set " +
 				"to yes. Available in RouterOS starting from version 7.24.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
+			Computed:     true,
+			RequiredWith: []string{"igmp_snooping", "multicast_querier"},
 		},
 		KeyRunning: PropRunningRo,
 		"ra_guard": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Whether to enable IPv6 Router Advertisement guard on the bridge. Available in RouterOS starting from version 7.22.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Whether to enable IPv6 Router Advertisement guard on the bridge. Available in RouterOS starting from version 7.22.",
+			Computed:    true,
 		},
 		"region_name": {
 			Type:        schema.TypeString,
@@ -394,8 +464,7 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Description: "Specifies how many times must startup-query-interval pass until the bridge starts sending " +
 				"out IGMP general membership queries periodically. This property only has effect when igmp-snooping " +
 				"and multicast-querier is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
+			RequiredWith: []string{"igmp_snooping", "multicast_querier"},
 		},
 		"startup_query_interval": {
 			Type:     schema.TypeString,
@@ -404,21 +473,21 @@ func ResourceInterfaceBridge() *schema.Resource {
 			Description: "Used to change the amount of time after a bridge starts sending out IGMP general membership " +
 				"queries after the bridge is enabled. This property only has effect when igmp-snooping and " +
 				"multicast-querier is set to yes.",
-			DiffSuppressFunc: TimeEqual,
+			DiffSuppressFunc: ifConfigured(TimeEqual),
 			RequiredWith:     []string{"igmp_snooping", "multicast_querier"},
 		},
 		"transmit_hold_count": {
-			Type:             schema.TypeInt,
-			Optional:         true,
-			Description:      "The Transmit Hold Count used by the Port Transmit state machine to limit transmission rate.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.IntBetween(1, 10),
+			Type:         schema.TypeInt,
+			Optional:     true,
+			Description:  "The Transmit Hold Count used by the Port Transmit state machine to limit transmission rate.",
+			Computed:     true,
+			ValidateFunc: validation.IntBetween(1, 10),
 		},
 		"vlan_filtering": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Globally enables or disables VLAN functionality for bridge.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Globally enables or disables VLAN functionality for bridge.",
+			Computed:    true,
 		},
 		// Some properties are not implemented, see: https://wiki.mikrotik.com/wiki/Manual:Interface/Bridge
 	}
@@ -442,11 +511,35 @@ func ResourceInterfaceBridge() *schema.Resource {
 		return nil
 	}
 
+	// The factory configuration of a device selects a MAC address for its bridge, which is not the default of RouterOS.
+	// So the MAC address stays as it is until the configuration has set one and then removes it.
+	planBridge := func(ctx context.Context, d *schema.ResourceDiff, m interface{}) error {
+		config := d.GetRawConfig()
+		configured := !config.GetAttr("admin_mac").IsNull() || !config.GetAttr("auto_mac").IsNull()
+		before := d.Get("mac_configured").(bool)
+		if d.Id() == "" || configured != before {
+			if err := d.SetNew("mac_configured", configured); err != nil {
+				return err
+			}
+		}
+		if !before || configured {
+			return planDefaults(bridgeDefaults, "auto_mac")(ctx, d, m)
+		}
+		if d.Get("admin_mac").(string) != "" {
+			// RouterOS does not return the address while auto-mac is on.
+			if err := d.SetNewComputed("admin_mac"); err != nil {
+				return err
+			}
+		}
+		return planDefaults(bridgeDefaults)(ctx, d, m)
+	}
+
 	return &schema.Resource{
 		CreateContext: DefaultValidateCreate(resSchema, validateBridgeMlag),
 		ReadContext:   DefaultRead(resSchema),
 		UpdateContext: DefaultValidateUpdate(resSchema, validateBridgeMlag),
 		DeleteContext: DefaultDelete(resSchema),
+		CustomizeDiff: planBridge,
 
 		Importer: &schema.ResourceImporter{
 			StateContext: ImportStateCustomContext(resSchema),

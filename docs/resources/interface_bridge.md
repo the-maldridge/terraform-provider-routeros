@@ -30,7 +30,7 @@ resource "routeros_interface_bridge" "mlag_bridge" {
 ### Optional
 
 - `add_dhcp_option82` (Boolean, Deprecated) Whether to add DHCP Option-82 information (Agent Remote ID and Agent Circuit ID) to DHCP packets. Can be used together with Option-82 capable DHCP server to assign IP addresses and implement policies. This property only has effect when dhcp-snooping is set to yes. The parameter was removed in RouterOS v7.23, use `dhcp_agent_circuit_id` and `dhcp_agent_remote_id` instead.
-- `admin_mac` (String) Static MAC address of the bridge. This property only has effect when auto-mac is set to no.
+- `admin_mac` (String) Static MAC address of the bridge. This property only has effect when auto-mac is set to no. If neither `admin_mac` nor `auto_mac` is in the configuration, the bridge keeps the MAC address that it has on the router. If you remove both, RouterOS selects the MAC address.
 - `ageing_time` (String) How long a host's information will be kept in the bridge database.
 - `arp` (String) Address Resolution Protocol mode:
   * disabled - the interface will not use ARP
@@ -97,6 +97,7 @@ resource "routeros_interface_bridge" "mlag_bridge" {
 - `id` (String) The ID of this resource.
 - `l2mtu` (Number) Layer2 Maximum transmission unit. [See](https://wiki.mikrotik.com/wiki/Maximum_Transmission_Unit_on_RouterBoards).
 - `mac_address` (String) Current mac address.
+- `mac_configured` (Boolean) Whether `admin_mac` or `auto_mac` is in the configuration. The provider uses it to see that they were removed.
 - `managed` (Boolean) The `managed` (`Y`) flag reported by RouterOS 7.23+.
 - `running` (Boolean)
 
