@@ -393,8 +393,6 @@ func ResourceSystemCertificate() *schema.Resource {
 	}
 
 	certImport := func(ctx context.Context, attrBlock any, d *schema.ResourceData, m interface{}) diag.Diagnostics {
-		var certName string
-
 		bl := attrBlock.(*schema.Set).List()[0].(map[string]interface{})
 		var resUrl = &URL{Path: resSchema[MetaResourcePath].Default.(string)}
 		if m.(Client).GetTransport() == TransportREST {
@@ -442,14 +440,19 @@ func ResourceSystemCertificate() *schema.Resource {
 
 			bl["key_file_name"] = name
 
-			// File is deleted by the MT after import.
-			// https://github.com/terraform-routeros/terraform-provider-routeros/issues/660
-			_, diags := fileCreate(ctx, name, data, m)
+			keyFileId, diags := fileCreate(ctx, name, data, m)
 			if diags != nil {
 				return diags
 			}
 
 			ColorizedDebug(ctx, fmt.Sprintf("The private key has been placed on file '%v'", name))
+
+			// RouterOS deletes the file itself only after a successful import, and RouterOS 7.12 never does.
+			defer func() {
+				if diags := fileDelete(ctx, keyFileId, m); diags != nil {
+					ColorizedMessage(ctx, ERROR, "Private key file deletion error", map[string]interface{}{"diags": diags})
+				}
+			}()
 		}
 
 		params := MikrotikItem{KeyName: d.Get(KeyName).(string), "file-name": bl["cert_file_name"].(string)}
@@ -500,7 +503,7 @@ func ResourceSystemCertificate() *schema.Resource {
 
 		switch len(*res) {
 		case 0:
-			return diag.Errorf("resource not found: name=%v", certName)
+			return diag.Errorf("resource not found: name=%v", d.Get(KeyName))
 		case 1:
 			retId, ok := (*res)[0][Id.String()]
 			if !ok {
@@ -508,7 +511,7 @@ func ResourceSystemCertificate() *schema.Resource {
 			}
 			d.SetId(retId)
 		default:
-			return diag.Errorf("more than one resource found: name=%v", certName)
+			return diag.Errorf("more than one resource found: name=%v", d.Get(KeyName))
 		}
 
 		if len(trusted) > 0 && !importTakesTrusted {

@@ -3,6 +3,8 @@ package routeros
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -104,26 +106,67 @@ func ResourceFile() *schema.Resource {
 	}
 }
 
-func fileCreate(ctx context.Context, name, contents string, m interface{}) (id string, diags diag.Diagnostics) {
-	res, err := CreateItem(ctx, MikrotikItem{"name": name, "contents": contents}, "/file", m.(Client))
+const (
+	fileReadyTimeout  = 30 * time.Second
+	fileReadyInterval = 100 * time.Millisecond
+)
+
+// fileCreate creates a file and returns its ID when other commands can use the file.
+func fileCreate(ctx context.Context, name, contents string, m interface{}) (string, diag.Diagnostics) {
+	c := m.(Client)
+	file, err := CreateItem(ctx, MikrotikItem{"name": name, "contents": contents}, "/file", c)
 	if err != nil {
 		ColorizedDebug(ctx, fmt.Sprintf(ErrorMsgPut, err))
-		diags = diag.FromErr(err)
-		return
+		return "", diag.FromErr(err)
 	}
 
-	id = res.GetID(Id)
-	if id == "" {
-		diags = diag.Diagnostics{
-			diag.Diagnostic{
-				Severity: diag.Error,
-				Summary:  "The file ID was not found in the response",
-			},
+	id, err := waitForFile(ctx, file, name, len(contents), c)
+	if err != nil {
+		diags := diag.FromErr(err)
+		if id != "" {
+			diags = append(diags, fileDelete(ctx, id, m)...)
 		}
-		return
+		return "", diags
 	}
 
-	return
+	return id, nil
+}
+
+// waitForFile returns the ID of a new file when RouterOS lists the file with its full size. The parameter created is the
+// reply to the creation of the file. After an error, the ID is empty if RouterOS did not report it.
+//
+// RouterOS 7.12 to 7.17 can list a new file with a delay. Until then, a certificate import does not find the file, and the
+// import of a private key can report success without the key. A read of /file updates the list. The reply of the REST API
+// can already be the listed file.
+func waitForFile(ctx context.Context, created MikrotikItem, name string, size int, c Client) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, fileReadyTimeout)
+	defer cancel()
+
+	// The contents can be a private key, so they stay out of the reply.
+	query := []string{".proplist=.id,size", "name=" + name}
+	if c.GetTransport() == TransportAPI {
+		query = []string{"=.proplist=.id,size", "?name=" + name}
+	}
+
+	start := time.Now()
+	id, listedSize := created.GetID(Id), created["size"]
+	for pause := time.Duration(0); id == "" || listedSize != strconv.Itoa(size); pause = fileReadyInterval {
+		select {
+		case <-ctx.Done():
+			return id, fmt.Errorf("RouterOS did not list the new file %q with its size of %d bytes within %v, the last size was %q: %w",
+				name, size, time.Since(start).Round(time.Second), listedSize, ctx.Err())
+		case <-time.After(pause):
+		}
+
+		var files []MikrotikItem
+		if err := c.SendRequest(crudRead, &URL{Path: "/file", Query: query}, nil, &files); err != nil {
+			return id, fmt.Errorf("read of the new file %q: %w", name, err)
+		}
+		if len(files) > 0 {
+			id, listedSize = files[0].GetID(Id), files[0]["size"]
+		}
+	}
+	return id, nil
 }
 
 func fileDelete(ctx context.Context, id string, m interface{}) diag.Diagnostics {

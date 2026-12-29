@@ -11,12 +11,6 @@ import (
 const testSystemCertificatesImportAddress = "routeros_system_certificate.external"
 
 func TestAccSystemCertificatesTest_import(t *testing.T) {
-	// ROS 7.12.x does not return IDs for created files.
-	if !testCheckMinVersion(t, testFileMinVersion) {
-		t.Logf("Test skipped, the minimum required version is %v", testFileMinVersion)
-		return
-	}
-
 	for _, name := range testNames {
 		t.Run(name, func(t *testing.T) {
 			var externalCrt MikrotikItem
@@ -51,12 +45,6 @@ func TestAccSystemCertificatesTest_import(t *testing.T) {
 
 // RouterOS trusts an imported certificate by default.
 func TestAccSystemCertificatesTest_importNotTrusted(t *testing.T) {
-	// ROS 7.12.x does not return IDs for created files.
-	if !testCheckMinVersion(t, testFileMinVersion) {
-		t.Logf("Test skipped, the minimum required version is %v", testFileMinVersion)
-		return
-	}
-
 	for _, name := range testNames {
 		t.Run(name, func(t *testing.T) {
 			var cert MikrotikItem
