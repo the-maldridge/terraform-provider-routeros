@@ -65,18 +65,17 @@ func TestClientTransport_SendRequest(t *testing.T) {
 	}
 	testAccPreCheck(t)
 	ctx := context.Background()
-	host := reHost.FindStringSubmatch(os.Getenv("ROS_HOSTURL"))[1]
 	user := os.Getenv("ROS_USERNAME")
 	pass := os.Getenv("ROS_PASSWORD")
-	api, err := newApiClient(ctx, host+":8728", user, pass, false)
+	api, err := newApiClient(ctx, testRouterAddress(t, "api"), user, pass, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	apis, err := newApiClient(ctx, host+":8729", user, pass, true)
+	apis, err := newApiClient(ctx, testRouterAddress(t, "apis"), user, pass, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest := newRestClient(ctx, "https://"+host+":443", user, pass)
+	rest := newRestClient(ctx, "https://"+testRouterAddress(t, "https"), user, pass)
 
 	type fields struct {
 		Transport TransportType

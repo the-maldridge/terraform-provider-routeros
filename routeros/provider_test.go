@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,15 +128,68 @@ func TestCheckMinVersion(t *testing.T) {
 	}
 }
 
+// routerAddress returns the host and port of the test router for a scheme: api, apis or https. The host comes from
+// hostURL. ports has the ports of a router that does not use the standard ports, for example a virtual router with
+// forwarded ports: "api=18728,apis=18729,https=18443".
+func routerAddress(hostURL, ports, scheme string) (string, error) {
+	port := map[string]string{"api": "8728", "apis": "8729", "https": "443"}[scheme]
+	for _, entry := range strings.Split(ports, ",") {
+		if ports == "" {
+			break
+		}
+		name, value, _ := strings.Cut(strings.TrimSpace(entry), "=")
+		if _, err := strconv.ParseUint(value, 10, 16); err != nil || !slices.Contains([]string{"api", "apis", "https"}, name) {
+			return "", fmt.Errorf("ROS_TEST_HOST_PORTS: %q is not api, apis or https with a port, for example apis=18729", entry)
+		}
+		if name == scheme {
+			port = value
+		}
+	}
+	return reHost.FindStringSubmatch(hostURL)[1] + ":" + port, nil
+}
+
+func TestRouterAddress(t *testing.T) {
+	const ports = "api=18728, apis=18729,https=18443"
+	for _, tc := range []struct{ desc, hostURL, ports, scheme, want string }{
+		{"standard API port", "https://192.0.2.1", "", "api", "192.0.2.1:8728"},
+		{"standard API over TLS port", "https://192.0.2.1", "", "apis", "192.0.2.1:8729"},
+		{"standard REST port", "apis://192.0.2.1:8729", "", "https", "192.0.2.1:443"},
+		{"other API port", "https://127.0.0.1:18443", ports, "api", "127.0.0.1:18728"},
+		{"other API over TLS port", "https://127.0.0.1:18443", ports, "apis", "127.0.0.1:18729"},
+		{"other REST port", "apis://127.0.0.1:18729", ports, "https", "127.0.0.1:18443"},
+		{"port of another scheme only", "https://127.0.0.1", "api=18728", "https", "127.0.0.1:443"},
+		{"no scheme in the list", "https://127.0.0.1", "18728", "api", ""},
+		{"unknown scheme in the list", "https://127.0.0.1", "ssh=2222", "api", ""},
+		{"no port in the list", "https://127.0.0.1", "api=", "api", ""},
+		{"port out of range", "https://127.0.0.1", "api=70000", "api", ""},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			got, err := routerAddress(tc.hostURL, tc.ports, tc.scheme)
+			if got != tc.want || (err != nil) != (tc.want == "") {
+				t.Errorf("routerAddress() = %q, %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// testRouterAddress returns the host and port of the test router from the environment.
+func testRouterAddress(t *testing.T, scheme string) string {
+	t.Helper()
+	address, err := routerAddress(os.Getenv("ROS_HOSTURL"), os.Getenv("ROS_TEST_HOST_PORTS"), scheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return address
+}
+
 func testSetTransportEnv(t *testing.T, testName string) {
-	host := reHost.FindStringSubmatch(os.Getenv("ROS_HOSTURL"))
 	switch {
 	case strings.Contains(testName, "API"):
-		if err := os.Setenv("ROS_HOSTURL", "apis://"+host[1]); err != nil {
+		if err := os.Setenv("ROS_HOSTURL", "apis://"+testRouterAddress(t, "apis")); err != nil {
 			t.Error(err)
 		}
 	case strings.Contains(testName, "REST"):
-		if err := os.Setenv("ROS_HOSTURL", "https://"+host[1]); err != nil {
+		if err := os.Setenv("ROS_HOSTURL", "https://"+testRouterAddress(t, "https")); err != nil {
 			t.Error(err)
 		}
 	default:

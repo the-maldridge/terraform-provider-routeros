@@ -113,7 +113,9 @@ and migrate old states that held the injected default (see the `add_path_out` ch
 
 - Acceptance tests run each case for **both transports**: loop over `testNames`
   (`"API"`, `"REST"`) and call `testSetTransportEnv(t, name)` in `PreCheck`, which
-  rewrites `ROS_HOSTURL` to `apis://` or `https://`.
+  rewrites `ROS_HOSTURL` to `apis://` or `https://` with the standard port. For a router on
+  other ports, for example a virtual router with forwarded ports, set
+  `ROS_TEST_HOST_PORTS=api=18728,apis=18729,https=18443`.
 - Standard skeleton: `t.Parallel()`, `PreCheck: testAccPreCheck + testSetTransportEnv`,
   `ProviderFactories: testAccProviderFactories`,
   `CheckDestroy: testCheckResourceDestroy("/menu/path", "routeros_x")`,
