@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/hashicorp/go-uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -392,11 +393,20 @@ func ResourceSystemCertificate() *schema.Resource {
 		},
 	}
 
-	certImport := func(ctx context.Context, attrBlock any, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+	certImport := func(ctx context.Context, attrBlock any, d *schema.ResourceData, m interface{}) (result diag.Diagnostics) {
 		bl := attrBlock.(*schema.Set).List()[0].(map[string]interface{})
 		var resUrl = &URL{Path: resSchema[MetaResourcePath].Default.(string)}
 		if m.(Client).GetTransport() == TransportREST {
 			resUrl.Path += "/import"
+		}
+
+		// The read makes RouterOS list a file that was uploaded a moment ago. See waitForFile.
+		for _, attribute := range []string{"cert_file_name", "key_file_name"} {
+			if file := bl[attribute].(string); file != "" {
+				if _, _, err := readFile(file, m.(Client)); err != nil {
+					return diag.FromErr(err)
+				}
+			}
 		}
 
 		if data := bl["cert_file_content"].(string); data != "" {
@@ -476,14 +486,50 @@ func ResourceSystemCertificate() *schema.Resource {
 			maps.Copy(params, trusted)
 		}
 
+		certificatesWithName := func() (*[]MikrotikItem, error) {
+			return ReadItemsFiltered([]string{"name=" + d.Get(KeyName).(string)},
+				resSchema[MetaResourcePath].Default.(string), m.(Client))
+		}
+		before, err := certificatesWithName()
+		if err != nil {
+			return diag.FromErr(err)
+		}
+
 		// Import certificate
 		err = m.(Client).SendRequest(crudImport, resUrl, params, nil)
 		if err != nil {
 			return diag.FromErr(err)
 		}
 
-		if keyFile, ok := bl["key_file_name"]; ok && keyFile.(string) != "" {
-			params = MikrotikItem{KeyName: d.Get(KeyName).(string), "file-name": keyFile.(string)}
+		after, err := certificatesWithName()
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		certId, isNew, err := importedCertificateId(*before, *after, d.Get(KeyName).(string))
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		// If the create fails after this, the next apply deletes the certificate in the state and imports it again.
+		// Terraform must not delete a certificate that was on the router before.
+		d.SetId(certId)
+		if !isNew {
+			defer func() {
+				if result.HasError() {
+					d.SetId("")
+				}
+			}()
+		}
+
+		if len(trusted) > 0 && !importTakesTrusted {
+			_, err := UpdateItem(&ItemId{Id, d.Id()}, resSchema[MetaResourcePath].Default.(string), trusted, m.(Client))
+			if err != nil {
+				return diag.FromErr(err)
+			}
+		}
+
+		keyFile := bl["key_file_name"].(string)
+		if keyFile != "" {
+			params = MikrotikItem{KeyName: d.Get(KeyName).(string), "file-name": keyFile}
 			if passwd, ok := bl["passphrase"]; ok {
 				params["passphrase"] = passwd.(string)
 			}
@@ -495,33 +541,13 @@ func ResourceSystemCertificate() *schema.Resource {
 			}
 		}
 
-		res, err := ReadItemsFiltered([]string{"name=" + d.Get(KeyName).(string)},
-			resSchema[MetaResourcePath].Default.(string), m.(Client))
-		if err != nil {
-			return diag.FromErr(err)
+		diags := ResourceRead(ctx, resSchema, d, m)
+		// RouterOS reports success when it does not import the key.
+		if keyFile != "" && !diags.HasError() && !d.Get("private_key").(bool) {
+			diags = append(diags, diag.Errorf("RouterOS did not import the private key of the certificate %q. "+
+				"Make sure that the passphrase is correct and that the key belongs to the certificate.", d.Get(KeyName))...)
 		}
-
-		switch len(*res) {
-		case 0:
-			return diag.Errorf("resource not found: name=%v", d.Get(KeyName))
-		case 1:
-			retId, ok := (*res)[0][Id.String()]
-			if !ok {
-				return diag.Errorf("attribute %v not found in the response", Id.String())
-			}
-			d.SetId(retId)
-		default:
-			return diag.Errorf("more than one resource found: name=%v", d.Get(KeyName))
-		}
-
-		if len(trusted) > 0 && !importTakesTrusted {
-			_, err := UpdateItem(&ItemId{Id, d.Id()}, resSchema[MetaResourcePath].Default.(string), trusted, m.(Client))
-			if err != nil {
-				return diag.FromErr(err)
-			}
-		}
-
-		return ResourceRead(ctx, resSchema, d, m)
+		return diags
 	}
 
 	resCreate := func(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
@@ -635,5 +661,31 @@ func ResourceSystemCertificate() *schema.Resource {
 		},
 
 		Schema: resSchema,
+	}
+}
+
+// importedCertificateId returns the ID of the certificate from an import, and whether the import added that certificate.
+// The parameters before and after are the certificates with this name on the router.
+//
+// The file can also have the intermediate certificates. RouterOS 7.19 and later give them the same name, and list the
+// certificates in the order of the file, so the first new certificate is the result. RouterOS reports success when it does
+// not import a certificate, for example because the router already has it. Then the certificate with this name is the
+// result, if there is exactly one.
+func importedCertificateId(before, after []MikrotikItem, name string) (id string, isNew bool, err error) {
+	for _, certificate := range after {
+		isKnown := func(known MikrotikItem) bool { return known.GetID(Id) == certificate.GetID(Id) }
+		if !slices.ContainsFunc(before, isKnown) {
+			return certificate.GetID(Id), true, nil
+		}
+	}
+
+	switch len(after) {
+	case 0:
+		return "", false, fmt.Errorf("RouterOS did not import a certificate with the name %q. Possible reasons: the file has "+
+			"no certificate, the passphrase is wrong, or the router has the same certificate with another name", name)
+	case 1:
+		return after[0].GetID(Id), false, nil
+	default:
+		return "", false, fmt.Errorf("RouterOS did not import a certificate, and more than one certificate has the name %q", name)
 	}
 }
