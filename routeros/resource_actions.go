@@ -350,6 +350,15 @@ func ResourceUpdate(ctx context.Context, s map[string]*schema.Schema, d *schema.
 		}
 	}
 
+	// The reply has the new value of a field that was unknown in the plan. If it does not have the field, it is not set.
+	for name := range s {
+		if unknownInPlan(d, name) {
+			if err := d.Set(name, nil); err != nil {
+				return diag.FromErr(err)
+			}
+		}
+	}
+
 	return MikrotikResourceDataToTerraform(res, s, d)
 }
 

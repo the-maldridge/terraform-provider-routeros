@@ -80,11 +80,58 @@ dprio: RBI: 8000:744D288FCA7D RPC: 10 BI: 8000:C4AD3407AD79 tP: 0x2 rP: 0x2\n
   {...}
 */
 
+var bridgePortDefaults = versionDefaults{
+	{values: map[string]interface{}{
+		"auto_isolate":            false,
+		"bpdu_guard":              false,
+		"broadcast_flood":         true,
+		"disabled":                false,
+		"edge":                    "auto",
+		"fast_leave":              false,
+		"frame_types":             "admit-all",
+		"horizon":                 "none",
+		"hw":                      true,
+		"ingress_filtering":       true,
+		"internal_path_cost":      10,
+		"learn":                   "auto",
+		"multicast_router":        "temporary-query",
+		"path_cost":               "10",
+		"point_to_point":          "auto",
+		"priority":                "0x80",
+		"pvid":                    1,
+		"restricted_role":         false,
+		"restricted_tcn":          false,
+		"tag_stacking":            false,
+		"trusted":                 false,
+		"unknown_multicast_flood": true,
+		"unknown_unicast_flood":   true,
+	}},
+	// RouterOS calculates the path costs from the speed of the interface if they are not set.
+	{since: "7.13", values: map[string]interface{}{
+		"internal_path_cost": notSet,
+		"path_cost":          notSet,
+	}},
+	{since: "7.15", values: map[string]interface{}{
+		"mvrp_applicant_state": "normal-participant",
+		"mvrp_registrar_state": "normal",
+	}},
+	{since: "7.22", values: map[string]interface{}{
+		"trusted_ra": false,
+	}},
+	{since: "7.23", values: map[string]interface{}{
+		"trusted_dhcpv6": false,
+	}},
+	{since: "7.25", values: map[string]interface{}{
+		"trusted_arp": false,
+	}},
+}
+
 // ResourceInterfaceBridgePort https://wiki.mikrotik.com/wiki/Manual:Interface/Bridge#Port_Settings
 func ResourceInterfaceBridgePort() *schema.Resource {
 	resSchema := map[string]*schema.Schema{
-		MetaResourcePath: PropResourcePath("/interface/bridge/port"),
-		MetaId:           PropId(Id),
+		MetaResourcePath:   PropResourcePath("/interface/bridge/port"),
+		MetaId:             PropId(Id),
+		MetaSetUnsetFields: PropSetUnsetFields("internal_path_cost", "path_cost"),
 		MetaSkipFields: PropSkipFields("debug_info", "discard_transitions", "forward_transitions", "port_number",
 			"rx_bpdu", "rx_tc", "topology_changes", "tx_bpdu", "tx_tc"),
 
@@ -104,13 +151,13 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 				"are received from the neighboring bridge. The port will change into a forwarding state only when " +
 				"a BPDU is received. This property only has an effect when protocol-mode is set to rstp or mstp and " +
 				"edge is set to no.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"bpdu_guard": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "This property has no effect when protocol-mode is set to none.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "This property has no effect when protocol-mode is set to none.",
+			Computed:    true,
 		},
 		"bridge": {
 			Type:     schema.TypeString,
@@ -121,7 +168,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Optional: true,
 			Description: "When enabled, bridge floods broadcast traffic to all bridge egress ports. " +
 				"When disabled, drops broadcast traffic on egress ports. ",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		KeyComment: PropCommentRw,
 		"designated_bridge": {
@@ -149,15 +196,15 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Computed:    true,
 			Description: "Designated port number.",
 		},
-		KeyDisabled: PropDisabledRw,
+		KeyDisabled: withVersionDefault(PropDisabledRw),
 		KeyDynamic:  PropDynamicRo,
 		"edge": {
 			Type:     schema.TypeString,
 			Optional: true,
 			Description: "Set port as edge port or non-edge port, or enable edge discovery. " +
 				"Edge ports are connected to a LAN that has no other bridges attached. ",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.StringInSlice([]string{"auto", "no", "no-discover", "yes", "yes-discover"}, false),
+			Computed:     true,
+			ValidateFunc: validation.StringInSlice([]string{"auto", "no", "no-discover", "yes", "yes-discover"}, false),
 		},
 		"edge_port": {
 			Type:        schema.TypeBool,
@@ -176,10 +223,10 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "Whether registration table is used instead of forwarding data base.",
 		},
 		"fast_leave": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Enables IGMP Fast leave feature on the port.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Enables IGMP Fast leave feature on the port.",
+			Computed:    true,
 		},
 		"forwarding": {
 			Type:        schema.TypeBool,
@@ -189,9 +236,9 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 		"frame_types": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Computed: true,
 			Description: "Specifies allowed ingress frame types on a bridge port. " +
 				"This property only has effect when vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 			ValidateFunc: validation.StringInSlice([]string{"admit-all",
 				"admit-only-untagged-and-priority-tagged",
 				"admit-only-vlan-tagged"}, false),
@@ -202,7 +249,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "Use split horizon bridging to prevent bridging loops. Set the same value for group of ports, " +
 				"to prevent them from sending data to ports with the same horizon value. Split horizon is a software " +
 				"feature that disables hardware offloading. This value is integer '0'..'429496729' or 'none'.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"hw": {
 			Type:        schema.TypeBool,
@@ -236,7 +283,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Optional: true,
 			Description: "Path cost to the interface for MSTI0 inside a region. This property only has effect when " +
 				"protocol-mode is set to mstp.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"last_topology_change": {
 			Type:        schema.TypeString,
@@ -244,11 +291,11 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "Last topology change timer, records time since the last change.",
 		},
 		"learn": {
-			Type:             schema.TypeString,
-			Optional:         true,
-			Description:      "Changes MAC learning behaviour on a bridge port ",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     ValidationAutoYesNo,
+			Type:         schema.TypeString,
+			Optional:     true,
+			Description:  "Changes MAC learning behaviour on a bridge port ",
+			Computed:     true,
+			ValidateFunc: ValidationAutoYesNo,
 		},
 		"learning": {
 			Type:        schema.TypeBool,
@@ -261,8 +308,8 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Optional: true,
 			Description: "Changes the state of a bridge port whether IGMP membership reports are going to be " +
 				"forwarded to this port.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     validation.StringInSlice([]string{"disabled", "permanent", "temporary-query"}, false),
+			Computed:     true,
+			ValidateFunc: validation.StringInSlice([]string{"disabled", "permanent", "temporary-query"}, false),
 		},
 		"mvrp_applicant_state": {
 			Type:     schema.TypeString,
@@ -271,8 +318,8 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "MVRP applicant options (available since RouterOS 7.15): " +
 				"- non-participant - port does not send any MRP messages; " +
 				"- normal-participant - port participates normally in MRP exchanges.",
-			ValidateFunc:     validation.StringInSlice([]string{"non-participant", "normal-participant"}, false),
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			ValidateFunc: validation.StringInSlice([]string{"non-participant", "normal-participant"}, false),
+			Computed:     true,
 		},
 		"mvrp_registrar_state": {
 			Type:     schema.TypeString,
@@ -281,8 +328,8 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "MVRP registrar options (available since RouterOS 7.15): " +
 				"- fixed - port ignores all MRP messages, and remains Registered (IN) in all configured vlans. " +
 				"- normal - port receives MRP messages and handles them according to the standard.",
-			ValidateFunc:     validation.StringInSlice([]string{"fixed", "normal"}, false),
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			ValidateFunc: validation.StringInSlice([]string{"fixed", "normal"}, false),
+			Computed:     true,
 		},
 		// This field has a string value because on the x86 architecture there is no good way to validate
 		// values up to 4294967295. And in this case, an overflow occurs with an errors:
@@ -293,15 +340,15 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Optional: true,
 			Description: `Path cost to the interface, used by STP to determine the "best" path, used by MSTP to` +
 				`determine "best" path between regions. This property has no effect when protocol-mode is set to none.`,
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"point_to_point": {
 			Type:     schema.TypeString,
 			Optional: true,
 			Description: "Specifies if a bridge port is connected to a bridge using a point-to-point link for faster " +
 				"convergence in case of failure. This property has no effect when protocol-mode is set to none.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
-			ValidateFunc:     ValidationAutoYesNo,
+			Computed:     true,
+			ValidateFunc: ValidationAutoYesNo,
 		},
 		"point_to_point_port": {
 			Type:        schema.TypeBool,
@@ -316,6 +363,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 		"priority": {
 			Type:     schema.TypeString,
 			Optional: true,
+			Computed: true,
 			Description: "The priority of the interface, used by STP to determine the root port, " +
 				"used by MSTP to determine root port between regions.",
 			// ValidateFunc:     validation.IntBetween(0, 240),
@@ -366,29 +414,29 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 
 				return nil
 			},
-			DiffSuppressFunc: HexEqual,
+			DiffSuppressFunc: ifConfigured(HexEqual),
 		},
 		"pvid": {
 			Type:     schema.TypeInt,
 			Optional: true,
+			Computed: true,
 			Description: "ort VLAN ID (pvid) specifies which VLAN the untagged ingress traffic is assigned to. " +
 				"This property only has effect when vlan-filtering is set to yes.",
-			ValidateFunc:     validation.IntBetween(1, 4096),
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			ValidateFunc: validation.IntBetween(1, 4096),
 		},
 		"restricted_role": {
 			Type:     schema.TypeBool,
 			Optional: true,
 			Description: "Enable the restricted role on a port, used by STP to forbid a port becoming a root port. " +
 				"This property only has effect when protocol-mode is set to mstp.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"restricted_tcn": {
 			Type:     schema.TypeBool,
 			Optional: true,
 			Description: "Disable topology change notification (TCN) sending on a port, used by STP to forbid network " +
 				"topology changes to propagate. This property only has effect when protocol-mode is set to mstp.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"role": {
 			Type:        schema.TypeString,
@@ -419,7 +467,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 				"with another VLAN tag regardless if a VLAN tag already exists, packets will be tagged with a VLAN ID " +
 				"that matches the pvid value and will use EtherType that is specified in ether-type. " +
 				"This property only has effect when vlan-filtering is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"trusted": {
 			Type:     schema.TypeBool,
@@ -427,14 +475,13 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Description: "When enabled, it allows to forward DHCP packets towards DHCP server through this port. " +
 				"Mainly used to limit unauthorized servers to provide malicious information for users. " +
 				"This property only has effect when dhcp-snooping is set to yes.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Computed: true,
 		},
 		"trusted_arp": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "Whether to trust ARP packets received on this port. This property only has effect when arp-inspection is set to yes on the bridge. Available in RouterOS starting from version 7.25.",
-			Computed:         true,
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Whether to trust ARP packets received on this port. This property only has effect when arp-inspection is set to yes on the bridge. Available in RouterOS starting from version 7.25.",
+			Computed:    true,
 		},
 		"trusted_dhcpv6": {
 			Type:     schema.TypeBool,
@@ -442,26 +489,24 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 			Computed: true,
 			Description: "When enabled, it allows to forward DHCPv6 server packets through this port. This property " +
 				"only has effect when dhcpv6-snooping is set to yes on the bridge. Available in RouterOS starting from version 7.23.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		"trusted_ra": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Computed:         true,
-			Description:      "Whether to trust IPv6 Router Advertisements received on this port. Available in RouterOS starting from version 7.22.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Computed:    true,
+			Description: "Whether to trust IPv6 Router Advertisements received on this port. Available in RouterOS starting from version 7.22.",
 		},
 		"unknown_multicast_flood": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "When enabled, bridge floods unknown multicast traffic to all bridge egress ports.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "When enabled, bridge floods unknown multicast traffic to all bridge egress ports.",
+			Computed:    true,
 		},
 		"unknown_unicast_flood": {
-			Type:             schema.TypeBool,
-			Optional:         true,
-			Description:      "When enabled, bridge floods unknown unicast traffic to all bridge egress ports.",
-			DiffSuppressFunc: AlwaysPresentNotUserProvided,
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "When enabled, bridge floods unknown unicast traffic to all bridge egress ports.",
+			Computed:    true,
 		},
 	}
 
@@ -470,6 +515,7 @@ func ResourceInterfaceBridgePort() *schema.Resource {
 		ReadContext:   DefaultRead(resSchema),
 		UpdateContext: DefaultUpdate(resSchema),
 		DeleteContext: DefaultDelete(resSchema),
+		CustomizeDiff: planDefaults(bridgePortDefaults),
 		Importer: &schema.ResourceImporter{
 			StateContext: ImportStateCustomContext(resSchema),
 		},

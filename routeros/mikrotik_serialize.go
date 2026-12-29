@@ -201,7 +201,10 @@ func TerraformResourceDataToMikrotik(s map[string]*schema.Schema, d *schema.Reso
 			fmt.Println(rawConfig.GetAttr(terraformSnakeName).IsKnown())
 			fmt.Printf("%25s - old: '%10v', new: '%10v', isNull: %v", terraformSnakeName, old, new, conf)
 		*/
-		if terraformMetadata.Optional && !d.HasChange(terraformSnakeName) &&
+		// planDefaults shows a field that must be unset as "known after apply".
+		_, unset := setUnsetFields[terraformSnakeName]
+		unset = unset && unknownInPlan(d, terraformSnakeName)
+		if terraformMetadata.Optional && !unset && !d.HasChange(terraformSnakeName) &&
 			isEmpty(terraformSnakeName, s[terraformSnakeName], d, rawConfig.GetAttr(terraformSnakeName)) {
 			// fmt.Println(" ... skipped")
 			continue
@@ -218,6 +221,11 @@ func TerraformResourceDataToMikrotik(s map[string]*schema.Schema, d *schema.Reso
 			if new, ok := transformSet[terraformSnakeName]; ok {
 				mikrotikKebabName = SnakeToKebab(new)
 			}
+		}
+
+		if unset {
+			item["!"+mikrotikKebabName] = ""
+			continue
 		}
 
 		switch terraformMetadata.Type {
@@ -240,8 +248,8 @@ func TerraformResourceDataToMikrotik(s map[string]*schema.Schema, d *schema.Reso
 		case schema.TypeFloat:
 			item[mikrotikKebabName] = strconv.FormatFloat(value.(float64), 'f', -1, 64)
 		case schema.TypeInt:
-			// The value of a removed number is 0, which is also a valid value.
-			if _, ok := setUnsetFields[terraformSnakeName]; ok && rawConfig.GetAttr(terraformSnakeName).IsNull() {
+			// The value of a removed number is 0, which is also a valid value. Another value is a default of planDefaults.
+			if _, ok := setUnsetFields[terraformSnakeName]; ok && value.(int) == 0 && rawConfig.GetAttr(terraformSnakeName).IsNull() {
 				// Unset
 				item["!"+mikrotikKebabName] = ""
 				continue
@@ -447,7 +455,14 @@ func MikrotikResourceDataToTerraform(item MikrotikItem, s map[string]*schema.Sch
 			continue
 		}
 
-		if isReportedPortState(s[MetaResourcePath].Default.(string), mikrotikKebabName, mikrotikValue) {
+		if path := s[MetaResourcePath].Default.(string); isReportedPortState(path, mikrotikKebabName, mikrotikValue) {
+			// Release 1.100.0 wrote this value into the Terraform state.
+			name := KebabToSnake(mikrotikKebabName)
+			if old, _ := d.Get(name).(string); isReportedPortState(path, mikrotikKebabName, old) {
+				if err := d.Set(name, nil); err != nil {
+					diags = append(diags, diag.FromErr(err)...)
+				}
+			}
 			continue
 		}
 
