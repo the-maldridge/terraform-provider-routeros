@@ -112,7 +112,8 @@ Sk+abxJ+NMQoh+S5d73niu1CO8uqQjOd8BoSOurURsOh
 `
 
 // testSystemCertificatesUploadFiles puts the source files on the router outside of Terraform. RouterOS
-// may delete them during the import, which must not show up as a change in the plan.
+// may delete them during the import, which must not show up as a change in the plan. It does not wait until
+// RouterOS lists the files, because the import must also work directly after an upload.
 func testSystemCertificatesUploadFiles(t *testing.T) {
 	ctx := context.Background()
 
@@ -140,8 +141,8 @@ func testSystemCertificatesUploadFiles(t *testing.T) {
 		"external.key": testSystemCertificatesImportKey,
 	} {
 		remove(name)
-		if _, diags := fileCreate(ctx, name, contents, client); diags.HasError() {
-			t.Fatalf("uploading file %v: %v", name, diags)
+		if _, err := CreateItem(ctx, MikrotikItem{"name": name, "contents": contents}, "/file", client); err != nil {
+			t.Fatalf("uploading file %v: %v", name, err)
 		}
 		t.Cleanup(func() { remove(name) })
 	}

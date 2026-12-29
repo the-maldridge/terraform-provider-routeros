@@ -56,13 +56,14 @@ func (c *certificateImportTestClient) SendRequest(method crudMethod, url *URL, i
 // createCertificate plans and applies a new certificate, which must work.
 func createCertificate(t *testing.T, client Client, config cty.Value) {
 	t.Helper()
-	for _, d := range applyCertificate(t, client, config) {
-		t.Fatalf("apply: %v %v", d.Summary, d.Detail)
+	if _, applyError := applyCertificate(t, client, config); applyError != "" {
+		t.Fatalf("apply: %v", applyError)
 	}
 }
 
-// applyCertificate plans a new certificate, which must work, and returns the diagnostics of the apply.
-func applyCertificate(t *testing.T, client Client, config cty.Value) []*tfprotov5.Diagnostic {
+// applyCertificate plans a new certificate, which must work, and applies it. It returns the ID in the new state and the
+// messages of the apply, both of which can be empty.
+func applyCertificate(t *testing.T, client Client, config cty.Value) (string, string) {
 	t.Helper()
 	provider := NewProvider()
 	provider.SetMeta(client)
@@ -92,7 +93,19 @@ func applyCertificate(t *testing.T, client Client, config cty.Value) []*tfprotov
 	if err != nil {
 		t.Fatal(err)
 	}
-	return apply.Diagnostics
+
+	var messages []string
+	for _, d := range apply.Diagnostics {
+		messages = append(messages, d.Summary+d.Detail)
+	}
+	state, err := msgpack.Unmarshal(apply.NewState.MsgPack, config.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.IsNull() || state.GetAttr("id").IsNull() {
+		return "", strings.Join(messages, "\n")
+	}
+	return state.GetAttr("id").AsString(), strings.Join(messages, "\n")
 }
 
 func TestSystemCertificateImportAppliesTrusted(t *testing.T) {

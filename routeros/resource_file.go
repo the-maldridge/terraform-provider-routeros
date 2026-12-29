@@ -107,17 +107,28 @@ func ResourceFile() *schema.Resource {
 }
 
 const (
+	// RouterOS rejects files of this size or more. For a slightly larger file, some versions close the connection.
+	fileSizeLimit = 60 * 1024
+
 	fileReadyTimeout  = 30 * time.Second
 	fileReadyInterval = 100 * time.Millisecond
+
+	// RouterOS 7.12 lists the empty file of a failed creation after up to 1 second.
+	emptyFileTimeout = 2 * time.Second
 )
 
 // fileCreate creates a file and returns its ID when other commands can use the file.
 func fileCreate(ctx context.Context, name, contents string, m interface{}) (string, diag.Diagnostics) {
+	if len(contents) >= fileSizeLimit {
+		return "", diag.Errorf("cannot create a file with %d bytes: RouterOS does not accept %d bytes or more", len(contents), fileSizeLimit)
+	}
+
 	c := m.(Client)
 	file, err := CreateItem(ctx, MikrotikItem{"name": name, "contents": contents}, "/file", c)
 	if err != nil {
 		ColorizedDebug(ctx, fmt.Sprintf(ErrorMsgPut, err))
-		return "", diag.FromErr(err)
+		diags := diag.Errorf("cannot create a file with %d bytes: %v", len(contents), err)
+		return "", append(diags, deleteEmptyFile(ctx, name, c)...)
 	}
 
 	id, err := waitForFile(ctx, file, name, len(contents), c)
@@ -142,12 +153,6 @@ func waitForFile(ctx context.Context, created MikrotikItem, name string, size in
 	ctx, cancel := context.WithTimeout(ctx, fileReadyTimeout)
 	defer cancel()
 
-	// The contents can be a private key, so they stay out of the reply.
-	query := []string{".proplist=.id,size", "name=" + name}
-	if c.GetTransport() == TransportAPI {
-		query = []string{"=.proplist=.id,size", "?name=" + name}
-	}
-
 	start := time.Now()
 	id, listedSize := created.GetID(Id), created["size"]
 	for pause := time.Duration(0); id == "" || listedSize != strconv.Itoa(size); pause = fileReadyInterval {
@@ -158,15 +163,55 @@ func waitForFile(ctx context.Context, created MikrotikItem, name string, size in
 		case <-time.After(pause):
 		}
 
-		var files []MikrotikItem
-		if err := c.SendRequest(crudRead, &URL{Path: "/file", Query: query}, nil, &files); err != nil {
-			return id, fmt.Errorf("read of the new file %q: %w", name, err)
+		listedId, currentSize, err := readFile(name, c)
+		if err != nil {
+			return id, err
 		}
-		if len(files) > 0 {
-			id, listedSize = files[0].GetID(Id), files[0]["size"]
+		if listedId != "" {
+			id, listedSize = listedId, currentSize
 		}
 	}
 	return id, nil
+}
+
+// readFile returns the ID and the size of a file. Both are empty if RouterOS does not list the file.
+func readFile(name string, c Client) (id, size string, err error) {
+	// The contents can be a private key, so they stay out of the reply.
+	query := []string{".proplist=.id,size", "name=" + name}
+	if c.GetTransport() == TransportAPI {
+		query = []string{"=.proplist=.id,size", "?name=" + name}
+	}
+
+	var files []MikrotikItem
+	if err := c.SendRequest(crudRead, &URL{Path: "/file", Query: query}, nil, &files); err != nil {
+		return "", "", fmt.Errorf("cannot read the file %q: %w", name, err)
+	}
+	if len(files) == 0 {
+		return "", "", nil
+	}
+	return files[0].GetID(Id), files[0]["size"], nil
+}
+
+// deleteEmptyFile deletes the empty file that RouterOS can leave when it rejects the contents of a new file.
+func deleteEmptyFile(ctx context.Context, name string, c Client) diag.Diagnostics {
+	ctx, cancel := context.WithTimeout(ctx, emptyFileTimeout)
+	defer cancel()
+
+	for {
+		id, _, err := readFile(name, c)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if id != "" {
+			return fileDelete(ctx, id, c)
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(fileReadyInterval):
+		}
+	}
 }
 
 func fileDelete(ctx context.Context, id string, m interface{}) diag.Diagnostics {
