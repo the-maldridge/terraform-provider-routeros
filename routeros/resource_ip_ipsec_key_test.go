@@ -10,11 +10,9 @@ import (
 const testIpIpsecKey = "routeros_ip_ipsec_key.test"
 
 func TestAccIpIpsecKeyTest_basic(t *testing.T) {
-	// RouterOS 7.22 removed the generate-key command this resource depends on,
-	// and 7.24 removed the /ip/ipsec/key menu entirely.
-	if !testCheckMaxVersion(t, "7.21") {
-		t.Logf("Test skipped, the maximum supported version is 7.21")
-		return
+	menu := "/ip/ipsec/key"
+	if testCheckMinVersion(t, "7.20") {
+		menu = "/ip/ipsec/key/rsa"
 	}
 
 	// t.Parallel()
@@ -26,7 +24,7 @@ func TestAccIpIpsecKeyTest_basic(t *testing.T) {
 					testSetTransportEnv(t, name)
 				},
 				ProviderFactories: testAccProviderFactories,
-				CheckDestroy:      testCheckResourceDestroy("/ip/ipsec/key", "routeros_ip_ipsec_key"),
+				CheckDestroy:      testCheckResourceDestroy(menu, "routeros_ip_ipsec_key"),
 				Steps: []resource.TestStep{
 					{
 						Config: testAccIpIpsecKeyConfig(),
@@ -35,6 +33,12 @@ func TestAccIpIpsecKeyTest_basic(t *testing.T) {
 							resource.TestCheckResourceAttr(testIpIpsecKey, "name", "test-key"),
 							resource.TestCheckResourceAttr(testIpIpsecKey, "key_size", "2048"),
 						),
+					},
+					{
+						ResourceName:      testIpIpsecKey,
+						ImportState:       true,
+						ImportStateId:     "test-key",
+						ImportStateVerify: true,
 					},
 				},
 			})
