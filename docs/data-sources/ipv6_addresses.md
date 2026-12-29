@@ -26,6 +26,7 @@ Read-Only:
 - `actual_interface` (String)
 - `address` (String)
 - `advertise` (Boolean)
+- `auto_link_local` (Boolean) RouterOS `auto-link-local` setting of the address.
 - `comment` (String)
 - `deprecated` (Boolean)
 - `disabled` (Boolean)
@@ -37,6 +38,9 @@ Read-Only:
 - `invalid` (Boolean)
 - `link_local` (Boolean)
 - `no_dad` (Boolean)
+- `preferred` (String) Preferred lifetime of the address.
 - `slave` (Boolean)
+- `valid` (String) Valid lifetime of the address.
+- `vrf` (String) VRF of the address.
 
 
