@@ -44,6 +44,15 @@ resource "routeros_ovpn_server" "server" {
   default_profile = routeros_ppp_profile.test.name
 }
 
+# RouterOS 7.17 and later can have more than one server. Each server needs its own combination of protocol, port and VRF.
+resource "routeros_ovpn_server" "udp" {
+  name             = "ovpn-udp"
+  enabled          = true
+  protocol         = "udp"
+  user_auth_method = "mschap2"
+  certificate      = routeros_system_certificate.ovpn_server_crt.name
+}
+
 # The resource should be created only after the OpenVPN server is enabled!
 resource "routeros_interface_ovpn_server" "user1" {
   name       = "ovpn-in1"

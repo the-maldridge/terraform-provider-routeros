@@ -1,6 +1,10 @@
 # routeros_ovpn_server (Resource)
 ##### *<span style="color:red">This resource requires a minimum version of RouterOS 7.8!</span>*
 
+RouterOS before 7.17 has one OpenVPN server, which always exists. A destroy only removes it from the Terraform state.
+
+RouterOS 7.17 and later has a list of OpenVPN servers. Each resource manages one server of the list, and a destroy removes the server from the router.
+
 ## Example Usage
 ```terraform
 resource "routeros_ip_pool" "ovpn-pool" {
@@ -49,6 +53,15 @@ resource "routeros_ovpn_server" "server" {
   default_profile = routeros_ppp_profile.test.name
 }
 
+# RouterOS 7.17 and later can have more than one server. Each server needs its own combination of protocol, port and VRF.
+resource "routeros_ovpn_server" "udp" {
+  name             = "ovpn-udp"
+  enabled          = true
+  protocol         = "udp"
+  user_auth_method = "mschap2"
+  certificate      = routeros_system_certificate.ovpn_server_crt.name
+}
+
 # The resource should be created only after the OpenVPN server is enabled!
 resource "routeros_interface_ovpn_server" "user1" {
   name       = "ovpn-in1"
@@ -65,6 +78,7 @@ resource "routeros_interface_ovpn_server" "user1" {
 - `auth` (Set of String) Authentication methods that the server will accept.
 - `certificate` (String) Name of the certificate that the OVPN server will use.
 - `cipher` (Set of String) Allowed ciphers.
+- `comment` (String) Comment of the server (available since RouterOS 7.17).
 - `default_profile` (String) Default profile to use.
 - `enable_tun_ipv6` (Boolean) Specifies if IPv6 IP tunneling mode should be possible with this OVPN server.
 - `enabled` (Boolean) Defines whether the OVPN server is enabled or not.
@@ -73,10 +87,12 @@ resource "routeros_interface_ovpn_server" "user1" {
 - `mac_address` (String) Automatically generated MAC address of the server.
 - `max_mtu` (Number) Maximum Transmission Unit. Max packet size that the OVPN interface will be able to send without packet fragmentation.
 - `mode` (String) Layer3 or layer2 tunnel mode (alternatively tun, tap)
+- `name` (String) Name of the server (available since RouterOS 7.17). Without a name, the resource manages the server `ovpn-server1`, and takes it over if it exists on the router.
 - `netmask` (Number) Subnet mask to be applied to the client.
 - `port` (Number) Port to run the server on.
 - `protocol` (String) indicates the protocol to use when connecting with the remote endpoint.
 - `push_routes` (Set of String) Push routes to the VPN client (available since RouterOS 7.14).
+- `push_routes_ipv6` (Set of String) Push IPv6 routes to the VPN client (available since RouterOS 7.21).
 - `redirect_gateway` (Set of String) Specifies what kind of routes the OVPN client must add to the routing table.
   * def1 – Use this flag to override the default gateway by using 0.0.0.0/1 and  128.0.0.0/1 rather than 0.0.0.0/0. This has the benefit of overriding  but not wiping out the original default gateway.
   * disabled - Do not send redirect-gateway flags to the OVPN client.
@@ -85,13 +101,21 @@ resource "routeros_interface_ovpn_server" "user1" {
 - `require_client_certificate` (Boolean) If set to yes, then the server checks whether the client's certificate belongs to the same certificate chain.
 - `tls_version` (String) Specifies which TLS versions to allow.
 - `tun_server_ipv6` (String) IPv6 prefix address which will be used when generating the OVPN interface on the server side.
+- `user_auth_method` (String) Authentication method for the users, `mschap2` or `pap` (available since RouterOS 7.17).
+- `vrf` (String) The VRF table this resource operates on (available since RouterOS 7.17).
 
 ### Read-Only
 
 - `id` (String) The ID of this resource.
+- `inactive` (Boolean) Whether the server is inactive (available since RouterOS 7.17).
 
 ## Import
 Import is supported using the following syntax:
 ```shell
-terraform import routeros_openvpn_server.server .
+#RouterOS before 7.17, or the server "ovpn-server1" of RouterOS 7.17 and later
+terraform import routeros_ovpn_server.server .
+#RouterOS 7.17 and later: import a server by its name or its ID
+#The command for the ID is -> :put [/interface/ovpn-server/server get [print show-ids]]
+terraform import routeros_ovpn_server.udp ovpn-udp
+terraform import routeros_ovpn_server.udp *2
 ```
