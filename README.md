@@ -62,6 +62,8 @@ These releases also set a number, such as the `dscp` of a rule, to 0 when it was
 /ip/firewall/filter/set [find where dscp="0"] !dscp
 ```
 
+On RouterOS 7.17 and later, a destroy of [`routeros_ovpn_server`](docs/resources/ovpn_server.md) now removes the OpenVPN server from the router. These releases only removed it from the state.
+
 ## Upgrading from releases before 1.43
 
 **Note**: In release 1.43, the resource schemas have been changed:
