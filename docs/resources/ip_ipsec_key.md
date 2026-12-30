@@ -14,7 +14,7 @@ resource "routeros_ip_ipsec_key" "test" {
 
 ### Required
 
-- `key_size` (Number) Size of this key.
+- `key_size` (Number) Size of this key. A new key can have 2048, 4096 or 8192 bits. `1024` is valid only for an existing key.
 - `name` (String)
 
 ### Optional

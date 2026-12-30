@@ -2,6 +2,7 @@ package routeros
 
 import (
 	"context"
+	"errors"
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -19,6 +20,15 @@ import (
   }
 */
 
+// newIpsecKeyNeedsLargerSize rejects a new key of 1024 bits. RouterOS cannot generate such a key, but it can import one
+// from a file, so an existing key of this size is valid.
+func newIpsecKeyNeedsLargerSize(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if d.HasChange("key_size") && d.Get("key_size").(int) == 1024 {
+		return errors.New("RouterOS cannot generate a key with `key_size = 1024`. Set `key_size` to 2048, 4096 or 8192")
+	}
+	return nil
+}
+
 // ResourceIpIpsecKey manages an RSA key. RouterOS 7.20 moved the RSA keys from /ip/ipsec/key to /ip/ipsec/key/rsa. Both
 // menus have the same commands, and a key keeps its ID when the router is upgraded.
 //
@@ -33,8 +43,8 @@ func ResourceIpIpsecKey() *schema.Resource {
 			Type:             schema.TypeInt,
 			Required:         true,
 			ForceNew:         true,
-			Description:      "Size of this key.",
-			ValidateFunc:     validation.IntInSlice([]int{1024, 2048, 4096}),
+			Description:      "Size of this key. A new key can have 2048, 4096 or 8192 bits. `1024` is valid only for an existing key.",
+			ValidateFunc:     validation.IntInSlice([]int{1024, 2048, 4096, 8192}),
 			DiffSuppressFunc: AlwaysPresentNotUserProvided,
 		},
 		KeyName: PropName(""),
@@ -74,6 +84,7 @@ func ResourceIpIpsecKey() *schema.Resource {
 			return ResourceUpdate(ctx, updateSchema, d, m)
 		}),
 		DeleteContext: withRouterSchema(ResourceDelete),
+		CustomizeDiff: newIpsecKeyNeedsLargerSize,
 
 		Importer: &schema.ResourceImporter{
 			StateContext: func(ctx context.Context, d *schema.ResourceData, m interface{}) ([]*schema.ResourceData, error) {
