@@ -35,6 +35,11 @@ func (c *ipsecKeyTestClient) SendRequest(method crudMethod, url *URL, item Mikro
 			*result.(*[]MikrotikItem) = []MikrotikItem{c.key}
 		}
 	case crudUpdate:
+		for field := range item {
+			if field != "name" && field != ".id" {
+				return fmt.Errorf("unknown parameter %v", field)
+			}
+		}
 		c.key["name"] = item["name"]
 	case crudDelete:
 		c.key = nil
