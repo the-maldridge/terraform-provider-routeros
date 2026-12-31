@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
+	"sync"
 
 	"github.com/hashicorp/go-uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
@@ -44,7 +48,7 @@ func ResourceSystemCertificate() *schema.Resource {
 	resSchema := map[string]*schema.Schema{
 		MetaResourcePath: PropResourcePath("/certificate"),
 		MetaId:           PropId(Id),
-		MetaSkipFields:   PropSkipFields("import", "sign", "sign_via_scep", "cert_file_content", "key_file_content"),
+		MetaSkipFields:   PropSkipFields("import", "sign", "sign_via_scep", "cert_file_content", "key_file_content", "chain_ids"),
 
 		"authority": {
 			Type:     schema.TypeString,
@@ -66,6 +70,14 @@ func ResourceSystemCertificate() *schema.Resource {
 		"ca_fingerprint": {
 			Type:     schema.TypeString,
 			Computed: true,
+		},
+		"chain_ids": {
+			Type:     schema.TypeList,
+			Computed: true,
+			Elem:     &schema.Schema{Type: schema.TypeString},
+			Description: "IDs of the other certificates that the import added from the same file, for example the " +
+				"intermediate certificates. Terraform deletes them together with this certificate, but keeps the issuer " +
+				"of any other certificate on the router.",
 		},
 		"challenge_password": {
 			Type:        schema.TypeString,
@@ -486,33 +498,32 @@ func ResourceSystemCertificate() *schema.Resource {
 			maps.Copy(params, trusted)
 		}
 
-		certificatesWithName := func() (*[]MikrotikItem, error) {
-			return ReadItemsFiltered([]string{"name=" + d.Get(KeyName).(string)},
-				resSchema[MetaResourcePath].Default.(string), m.(Client))
-		}
-		before, err := certificatesWithName()
+		before, after, err := importCertificates(resUrl, params, m.(Client))
 		if err != nil {
 			return diag.FromErr(err)
 		}
+		added := addedCertificateIds(before, after, d.Get(KeyName).(string))
+		// Terraform deletes the certificates of a failed create only if they are in the state.
+		defer func() {
+			if result.HasError() && d.Id() == "" {
+				result = append(result, deleteUnusedCertificates(added, before, m.(Client))...)
+			}
+		}()
 
-		// Import certificate
-		err = m.(Client).SendRequest(crudImport, resUrl, params, nil)
+		certId, err := importedCertificateId(after, added, d.Get(KeyName).(string), d.Get("common_name").(string))
 		if err != nil {
 			return diag.FromErr(err)
 		}
+		isImported := func(id string) bool { return id == certId }
+		chain := slices.DeleteFunc(slices.Clone(added), isImported)
 
-		after, err := certificatesWithName()
-		if err != nil {
-			return diag.FromErr(err)
-		}
-		certId, isNew, err := importedCertificateId(*before, *after, d.Get(KeyName).(string))
-		if err != nil {
-			return diag.FromErr(err)
-		}
-		// If the create fails after this, the next apply deletes the certificate in the state and imports it again.
+		// If the create fails after this, the next apply deletes the certificates in the state and imports them again.
 		// Terraform must not delete a certificate that was on the router before.
 		d.SetId(certId)
-		if !isNew {
+		if err := d.Set("chain_ids", chain); err != nil {
+			return diag.FromErr(err)
+		}
+		if !slices.ContainsFunc(added, isImported) {
 			defer func() {
 				if result.HasError() {
 					d.SetId("")
@@ -521,9 +532,11 @@ func ResourceSystemCertificate() *schema.Resource {
 		}
 
 		if len(trusted) > 0 && !importTakesTrusted {
-			_, err := UpdateItem(&ItemId{Id, d.Id()}, resSchema[MetaResourcePath].Default.(string), trusted, m.(Client))
-			if err != nil {
-				return diag.FromErr(err)
+			for _, id := range append([]string{certId}, chain...) {
+				_, err := UpdateItem(&ItemId{Id, id}, resSchema[MetaResourcePath].Default.(string), trusted, m.(Client))
+				if err != nil {
+					return diag.FromErr(err)
+				}
 			}
 		}
 
@@ -559,7 +572,9 @@ func ResourceSystemCertificate() *schema.Resource {
 
 		if _, ok = d.GetOk("import"); !ok {
 			// Run DefaultCreate.
+			addCertificateMutex.Lock()
 			diags = ResourceCreate(ctx, resSchema, d, m)
+			addCertificateMutex.Unlock()
 			if diags.HasError() {
 				return diags
 			}
@@ -623,13 +638,18 @@ func ResourceSystemCertificate() *schema.Resource {
 			Path: resSchema[MetaResourcePath].Default.(string),
 		}
 		var method crudMethod = crudRemove
-		if _, ok := d.State().Attributes["ca"]; ok {
+		// RouterOS 7.21 and later also return "ca" for an imported certificate if they have the private key of its issuer.
+		// A revoked certificate stays on the router.
+		_, isImported := d.GetOk("import")
+		_, hasCa := d.State().Attributes["ca"]
+		revoke := hasCa && !isImported
+		if revoke {
 			// Not Root CA.
 			method = crudRevoke
 		}
 
 		if m.(Client).GetTransport() == TransportREST {
-			if _, ok := d.State().Attributes["ca"]; ok {
+			if revoke {
 				// Not Root CA.
 				resUrl.Path += "/issued-revoke"
 			} else {
@@ -643,6 +663,14 @@ func ResourceSystemCertificate() *schema.Resource {
 			return diag.FromErr(err)
 		}
 
+		var chain []string
+		for _, id := range d.Get("chain_ids").([]interface{}) {
+			chain = append(chain, id.(string))
+		}
+		if diags := deleteUnusedCertificates(chain, nil, m.(Client)); diags.HasError() {
+			return diags
+		}
+
 		d.SetId("")
 		return nil
 	}
@@ -652,9 +680,18 @@ func ResourceSystemCertificate() *schema.Resource {
 		ReadContext:   DefaultRead(resSchema),
 		UpdateContext: DefaultUpdate(resSchema),
 		DeleteContext: resDelete,
-		// RouterOS does not export certificates, so the default is a value here. A new certificate has it.
-		CustomizeDiff: planWithRouter(resSchema[MetaResourcePath].Default.(string), "trust_store",
-			func(*schema.ResourceDiff, Client) (interface{}, error) { return []interface{}{"all"}, nil }),
+		CustomizeDiff: customdiff.All(
+			// RouterOS does not export certificates, so the default is a value here. A new certificate has it.
+			planWithRouter(resSchema[MetaResourcePath].Default.(string), "trust_store",
+				func(*schema.ResourceDiff, Client) (interface{}, error) { return []interface{}{"all"}, nil }),
+			// Only the import of a new certificate sets chain_ids. The SDK plans a change of an empty computed list.
+			func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+				if d.Id() == "" {
+					return nil
+				}
+				return d.Clear("chain_ids")
+			},
+		),
 
 		Importer: &schema.ResourceImporter{
 			StateContext: ImportStateCustomContext(resSchema),
@@ -664,28 +701,129 @@ func ResourceSystemCertificate() *schema.Resource {
 	}
 }
 
-// importedCertificateId returns the ID of the certificate from an import, and whether the import added that certificate.
-// The parameters before and after are the certificates with this name on the router.
+// addCertificateMutex keeps the certificates of other resources out of the result of importCertificates.
+var addCertificateMutex sync.Mutex
+
+// importCertificates imports a file and returns all certificates on the router before and after the import.
+func importCertificates(url *URL, params MikrotikItem, c Client) (before, after []MikrotikItem, err error) {
+	addCertificateMutex.Lock()
+	defer addCertificateMutex.Unlock()
+
+	known, err := ReadItems(nil, "/certificate", c)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.SendRequest(crudImport, url, params, nil); err != nil {
+		return nil, nil, err
+	}
+	all, err := ReadItems(nil, "/certificate", c)
+	if err != nil {
+		return nil, nil, err
+	}
+	return *known, *all, nil
+}
+
+// addedCertificateIds returns the IDs of the certificates that an import with this name added, in the order of the file.
 //
-// The file can also have the intermediate certificates. RouterOS 7.19 and later give them the same name, and list the
-// certificates in the order of the file, so the first new certificate is the result. RouterOS reports success when it does
-// not import a certificate, for example because the router already has it. Then the certificate with this name is the
-// result, if there is exactly one.
-func importedCertificateId(before, after []MikrotikItem, name string) (id string, isNew bool, err error) {
+// RouterOS 7.19 and later give each certificate of a file the same name. Older versions name them "name", "name_1",
+// "name_2". The name excludes a certificate that something other than Terraform added at the same time.
+func addedCertificateIds(before, after []MikrotikItem, name string) []string {
+	importedName := regexp.MustCompile("^" + regexp.QuoteMeta(name) + `(_\d+)?$`)
+
+	var ids []string
 	for _, certificate := range after {
-		isKnown := func(known MikrotikItem) bool { return known.GetID(Id) == certificate.GetID(Id) }
-		if !slices.ContainsFunc(before, isKnown) {
-			return certificate.GetID(Id), true, nil
+		isCertificate := func(known MikrotikItem) bool { return known.GetID(Id) == certificate.GetID(Id) }
+		if importedName.MatchString(certificate[KeyName]) && !slices.ContainsFunc(before, isCertificate) {
+			ids = append(ids, certificate.GetID(Id))
 		}
 	}
+	return ids
+}
 
-	switch len(after) {
-	case 0:
-		return "", false, fmt.Errorf("RouterOS did not import a certificate with the name %q. Possible reasons: the file has "+
-			"no certificate, the passphrase is wrong, or the router has the same certificate with another name", name)
-	case 1:
-		return after[0].GetID(Id), false, nil
-	default:
-		return "", false, fmt.Errorf("RouterOS did not import a certificate, and more than one certificate has the name %q", name)
+// importedCertificateId returns the ID of the certificate that the configuration describes. The parameter added has the IDs
+// of the certificates from the import.
+//
+// The common name tells the certificate from the other certificates of the file, because RouterOS gives the name to the
+// first certificate that it adds. That can be an intermediate certificate if the router already has the certificate.
+// RouterOS reports success then. The certificate with this name is the result, if there is exactly one.
+func importedCertificateId(certificates []MikrotikItem, added []string, name, commonName string) (string, error) {
+	var known []string
+	for _, certificate := range certificates {
+		// A certificate can have no common name.
+		hasOtherCommonName := commonName != "" && certificate["common-name"] != "" && certificate["common-name"] != commonName
+		if certificate[KeyName] != name || hasOtherCommonName {
+			continue
+		}
+		if slices.Contains(added, certificate.GetID(Id)) {
+			return certificate.GetID(Id), nil
+		}
+		known = append(known, certificate.GetID(Id))
 	}
+
+	switch len(known) {
+	case 0:
+		return "", fmt.Errorf("RouterOS did not import a certificate with the name %q and the common name %q. Possible reasons: "+
+			"the file has no such certificate, it is not the first certificate in the file, the passphrase is wrong, or the "+
+			"router has the same certificate with another name", name, commonName)
+	case 1:
+		return known[0], nil
+	default:
+		return "", fmt.Errorf("RouterOS did not import a certificate, and more than one certificate has the name %q", name)
+	}
+}
+
+// deleteUnusedCertificates deletes the certificates with these IDs, except the issuers of other certificates on the router.
+// RouterOS itself deletes an issuer without a check. The certificates in the parameter independent were on the router
+// without these issuers, so they do not need them.
+func deleteUnusedCertificates(ids []string, independent []MikrotikItem, c Client) diag.Diagnostics {
+	if len(ids) == 0 {
+		return nil
+	}
+	certificates, err := ReadItems(nil, "/certificate", c)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	var unused, kept []MikrotikItem
+	for _, certificate := range *certificates {
+		isCertificate := func(other MikrotikItem) bool { return other.GetID(Id) == certificate.GetID(Id) }
+		if slices.Contains(ids, certificate.GetID(Id)) {
+			unused = append(unused, certificate)
+		} else if !slices.ContainsFunc(independent, isCertificate) {
+			kept = append(kept, certificate)
+		}
+	}
+	// The issuer of a kept certificate is also kept, so its own issuer is too.
+	for i := 0; i < len(kept); i++ {
+		unused = slices.DeleteFunc(unused, func(certificate MikrotikItem) bool {
+			isUsed := isIssuedBy(kept[i], certificate)
+			if isUsed {
+				kept = append(kept, certificate)
+			}
+			return isUsed
+		})
+	}
+
+	var diags diag.Diagnostics
+	for _, certificate := range unused {
+		id := &ItemId{Id, certificate.GetID(Id)}
+		if err := DeleteItem(id, "/certificate", c); err != nil {
+			// RouterOS 7.21 and later delete a certificate together with its issuer if they have the private key of the issuer.
+			if left, readErr := ReadItems(id, "/certificate", c); readErr == nil && len(*left) == 0 {
+				continue
+			}
+			diags = append(diags, diag.Errorf("cannot delete the certificate %q with the ID %s, which came from the same file. "+
+				"Delete it on the router: %v", certificate[KeyName], certificate.GetID(Id), err)...)
+		}
+	}
+	return diags
+}
+
+// isIssuedBy compares the names if one of the certificates has no key identifier. It is then also true if the common name of
+// the issuer is only the start of another name, or if the issuer has none, so that an issuer in use is never missed.
+func isIssuedBy(certificate, issuer MikrotikItem) bool {
+	if certificate["akid"] != "" && issuer["skid"] != "" {
+		return certificate["akid"] == issuer["skid"]
+	}
+	return issuer["common-name"] == "" || strings.Contains(certificate["issuer"], "CN="+issuer["common-name"])
 }
