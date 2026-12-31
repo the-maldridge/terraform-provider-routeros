@@ -1,3 +1,10 @@
+## [1.101.0-devel.3](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.2...v1.101.0-devel.3) (2026-12-31)
+
+### Bug Fixes
+
+* **system_certificate:** report an import that did not work ([aaa346d](https://github.com/the-maldridge/terraform-provider-routeros/commit/aaa346d5eb3762c3c1239d5f76695cfc3d96abdb))
+* **system_certificate:** wait for new files before the import ([2a7defc](https://github.com/the-maldridge/terraform-provider-routeros/commit/2a7defcff3b159f2540cec09c219bb5e7c992ae3))
+
 ## [1.101.0-devel.2](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.1...v1.101.0-devel.2) (2026-12-31)
 
 ### Bug Fixes
