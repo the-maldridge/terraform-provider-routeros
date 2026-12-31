@@ -11,6 +11,8 @@ If you need to import the current state of the certificate resource, then do not
 
 Importing an external certificate is also done without specifying the `sign{}` block, because the certificate should have already been signed by the issuer at this step.
 
+The file of an external certificate can also have other certificates after it, for example the intermediate certificates. Terraform deletes them together with the certificate, with two exceptions: a certificate that was on the router before the import, and an issuer that another certificate on the router uses. If several certificates have the same intermediate certificates, import the intermediate certificates with a separate `routeros_system_certificate` resource. Then Terraform also deletes them at the end.
+
 ---
 
 ## Example Usage
@@ -135,6 +137,7 @@ EOT
 - `ca` (String)
 - `ca_crl_host` (String)
 - `ca_fingerprint` (String)
+- `chain_ids` (List of String) IDs of the other certificates that the import added from the same file, for example the intermediate certificates. Terraform deletes them together with this certificate, but keeps the issuer of any other certificate on the router.
 - `challenge_password` (String, Sensitive) A challenge password for scep client.
 - `crl` (String)
 - `digest_algorithm` (Boolean)

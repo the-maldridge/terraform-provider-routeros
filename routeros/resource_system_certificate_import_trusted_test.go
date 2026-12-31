@@ -65,6 +65,17 @@ func createCertificate(t *testing.T, client Client, config cty.Value) {
 // messages of the apply, both of which can be empty.
 func applyCertificate(t *testing.T, client Client, config cty.Value) (string, string) {
 	t.Helper()
+	state, messages := changeCertificate(t, client, cty.NullVal(config.Type()), config)
+	if state.IsNull() || state.GetAttr("id").IsNull() {
+		return "", messages
+	}
+	return state.GetAttr("id").AsString(), messages
+}
+
+// changeCertificate plans the change from the state prior to config, which must work, and applies it. It returns the new
+// state and the messages of the apply. If config is null, Terraform deletes the certificate.
+func changeCertificate(t *testing.T, client Client, prior, config cty.Value) (cty.Value, string) {
+	t.Helper()
 	provider := NewProvider()
 	provider.SetMeta(client)
 	server := schema.NewGRPCProviderServer(provider)
@@ -76,10 +87,9 @@ func applyCertificate(t *testing.T, client Client, config cty.Value) (string, st
 		return &tfprotov5.DynamicValue{MsgPack: raw}
 	}
 	const resourceType = "routeros_system_certificate"
-	nothing := encode(cty.NullVal(config.Type()))
 
 	plan, err := server.PlanResourceChange(context.Background(), &tfprotov5.PlanResourceChangeRequest{
-		TypeName: resourceType, PriorState: nothing, Config: encode(config), ProposedNewState: encode(config),
+		TypeName: resourceType, PriorState: encode(prior), Config: encode(config), ProposedNewState: encode(config),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +98,7 @@ func applyCertificate(t *testing.T, client Client, config cty.Value) (string, st
 		t.Fatalf("plan: %v %v", d.Summary, d.Detail)
 	}
 	apply, err := server.ApplyResourceChange(context.Background(), &tfprotov5.ApplyResourceChangeRequest{
-		TypeName: resourceType, PriorState: nothing, Config: encode(config), PlannedState: plan.PlannedState, PlannedPrivate: plan.PlannedPrivate,
+		TypeName: resourceType, PriorState: encode(prior), Config: encode(config), PlannedState: plan.PlannedState, PlannedPrivate: plan.PlannedPrivate,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,10 +112,7 @@ func applyCertificate(t *testing.T, client Client, config cty.Value) (string, st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.IsNull() || state.GetAttr("id").IsNull() {
-		return "", strings.Join(messages, "\n")
-	}
-	return state.GetAttr("id").AsString(), strings.Join(messages, "\n")
+	return state, strings.Join(messages, "\n")
 }
 
 func TestSystemCertificateImportAppliesTrusted(t *testing.T) {

@@ -40,9 +40,13 @@ type importTestClient struct {
 	// sizeLimit is the number of bytes that a file can have. RouterOS creates an empty file for more bytes.
 	sizeLimit int
 
-	files        map[string]*newFile
-	fileReads    int
-	certificates []*importedCertificate
+	// undeletable is the ID of a certificate that RouterOS does not delete.
+	undeletable string
+
+	files             map[string]*newFile
+	fileReads         int
+	certificates      []*importedCertificate
+	lastCertificateId int
 }
 
 func (c *importTestClient) GetExtraParams() *ExtraParams { return &ExtraParams{} }
@@ -67,10 +71,13 @@ func (c *importTestClient) SendRequest(method crudMethod, url *URL, item Mikroti
 		return c.importFile(item)
 	case method == crudRead && url.Path == "/certificate":
 		for _, certificate := range c.certificates {
-			if strings.HasSuffix(query, "="+certificate.row["name"]) || strings.HasSuffix(query, "="+certificate.row[".id"]) {
+			if query == "" || strings.HasSuffix(query, "="+certificate.row["name"]) || strings.HasSuffix(query, "="+certificate.row[".id"]) {
 				*result.(*[]MikrotikItem) = append(*result.(*[]MikrotikItem), certificate.row)
 			}
 		}
+	case strings.HasPrefix(url.Path, "/certificate"):
+		_, number, _ := strings.Cut(url.Path+query+item[".id"]+item["numbers"], "*")
+		return c.changeCertificate(method, "*"+number, item)
 	default:
 		return fmt.Errorf("unexpected request %v %v", method, url)
 	}
@@ -131,25 +138,97 @@ func (c *importTestClient) importFile(item MikrotikItem) error {
 		}
 		delete(c.files, item["file-name"])
 	case file.listed:
-		// RouterOS 7.19 and later give each certificate of the file the same name.
-		for _, certificate := range strings.SplitAfter(file.contents, "END CERTIFICATE-----\n") {
-			if strings.Contains(certificate, "BEGIN CERTIFICATE") {
-				c.addCertificate(item["name"], certificate)
-			}
+		return c.importCertificates(item["name"], file.contents)
+	}
+	return nil
+}
+
+// importCertificates adds each certificate that the router does not have. RouterOS 7.19 and later give all of them the
+// same name, older versions add a number to the name from the second new certificate on.
+func (c *importTestClient) importCertificates(name, contents string) error {
+	sameName, err := routerOSVersionAtLeast("7.19")
+	if err != nil {
+		return err
+	}
+	added := 0
+	for _, certificate := range strings.SplitAfter(contents, "END CERTIFICATE-----\n") {
+		if !strings.Contains(certificate, "BEGIN CERTIFICATE") {
+			continue
+		}
+		rowName := name
+		if added > 0 && !sameName {
+			rowName = fmt.Sprintf("%s_%d", name, added)
+		}
+		if c.addCertificate(rowName, certificate) {
+			added++
 		}
 	}
 	return nil
 }
 
-func (c *importTestClient) addCertificate(name, contents string) {
+// addCertificate returns false if the router has the certificate. A test certificate consists of the fields that RouterOS
+// reports for it, for example "common-name=Root skid=root". Any other certificate is testSystemCertificatesImportCert.
+func (c *importTestClient) addCertificate(name, contents string) bool {
 	for _, certificate := range c.certificates {
 		if certificate.contents == contents {
-			return
+			return false
 		}
 	}
-	c.certificates = append(c.certificates, &importedCertificate{contents, MikrotikItem{
-		".id": fmt.Sprintf("*%d", len(c.certificates)+1), "name": name, "common-name": "External Certificate", "private-key": "false",
-	}})
+	c.lastCertificateId++
+	row := MikrotikItem{".id": fmt.Sprintf("*%d", c.lastCertificateId), "name": name, "private-key": "false", "trusted": "true"}
+	fields := contents
+	if contents == testSystemCertificatesImportCert {
+		row["common-name"] = "External Certificate"
+		fields = "akid=intermediate issuer=CN=Intermediate"
+	}
+	for _, word := range strings.Fields(fields) {
+		if field, value, ok := strings.Cut(word, "="); ok {
+			row[field] = value
+		}
+	}
+	// RouterOS 7.21 and later treat a certificate as issued by the router if they have the private key of its issuer.
+	if ok, _ := routerOSVersionAtLeast("7.21"); ok {
+		for _, issuer := range c.certificates {
+			if issuer.row["private-key"] == "true" && issuer.row["skid"] == row["akid"] {
+				row["ca"] = issuer.row["name"]
+			}
+		}
+	}
+	c.certificates = append(c.certificates, &importedCertificate{contents, row})
+	return true
+}
+
+func (c *importTestClient) changeCertificate(method crudMethod, id string, item MikrotikItem) error {
+	i := slices.IndexFunc(c.certificates, func(certificate *importedCertificate) bool { return certificate.row[".id"] == id })
+	switch {
+	case i < 0:
+		return errors.New("no such item")
+	case method == crudUpdate:
+		c.certificates[i].row["trusted"] = BoolFromMikrotikJSONStr(item["trusted"])
+	case method == crudRevoke:
+		c.certificates[i].row["revoked"] = "true"
+	case id == c.undeletable:
+		return errors.New("from RouterOS device: failure: cannot delete")
+	case method == crudRemove || method == crudDelete:
+		deleted := c.certificates[i].row
+		c.certificates = slices.Delete(c.certificates, i, i+1)
+		// RouterOS 7.21 and later also delete the certificates that they treat as issued by this one.
+		c.certificates = slices.DeleteFunc(c.certificates, func(certificate *importedCertificate) bool {
+			return certificate.row["ca"] != "" && certificate.row["akid"] == deleted["skid"]
+		})
+	default:
+		return fmt.Errorf("unexpected request %v for the certificate %v", method, id)
+	}
+	return nil
+}
+
+// commonNames returns the common names of the certificates on the router.
+func (c *importTestClient) commonNames() string {
+	var names []string
+	for _, certificate := range c.certificates {
+		names = append(names, certificate.row["common-name"])
+	}
+	return strings.Join(names, ", ")
 }
 
 func (c *importTestClient) checkNoFiles(t *testing.T) {
@@ -363,20 +442,14 @@ func testCheckNoImportFiles(*terraform.State) error {
 }
 
 func testCheckNoImportedCertificate(*terraform.State) error {
-	client := testAccProvider.Meta().(Client)
-	certificates, err := ReadItems(nil, "/certificate", client)
+	certificates, err := ReadItems(nil, "/certificate", testAccProvider.Meta().(Client))
 	if err != nil {
 		return err
 	}
 	for _, certificate := range *certificates {
 		switch certificate["common-name"] {
-		case "External Certificate":
+		case "External Certificate", "Intermediate Certificate":
 			return fmt.Errorf("the certificate %v stays on the router", certificate["name"])
-		case "Intermediate Certificate":
-			// Terraform does not know the other certificates of the file.
-			if err := DeleteItem(&ItemId{Id, certificate.GetID(Id)}, "/certificate", client); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
