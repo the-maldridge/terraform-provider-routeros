@@ -1,3 +1,9 @@
+## [1.101.0-devel.4](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.3...v1.101.0-devel.4) (2026-12-31)
+
+### Bug Fixes
+
+* **ovpn_server:** support the server list of RouterOS 7.17 and later ([cf832f5](https://github.com/the-maldridge/terraform-provider-routeros/commit/cf832f50f97ffdc161d34cc2f89e82ba5447b421))
+
 ## [1.101.0-devel.3](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.2...v1.101.0-devel.3) (2026-12-31)
 
 ### Bug Fixes

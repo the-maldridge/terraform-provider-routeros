@@ -1,6 +1,6 @@
 {
     "name": "terraform-provider-routeros",
-    "version": "1.101.0-devel.3",
+    "version": "1.101.0-devel.4",
     "repository": {
         "type": "git",
         "url": "https://github.com/the-maldridge/terraform-provider-routeros"
