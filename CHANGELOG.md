@@ -1,3 +1,9 @@
+## [1.101.0-devel.5](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.4...v1.101.0-devel.5) (2026-12-31)
+
+### Bug Fixes
+
+* **interface_bridge:** restore the default of removed settings ([cafadd3](https://github.com/the-maldridge/terraform-provider-routeros/commit/cafadd3941304da69950b8e322274a54f253ade7))
+
 ## [1.101.0-devel.4](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.3...v1.101.0-devel.4) (2026-12-31)
 
 ### Bug Fixes
