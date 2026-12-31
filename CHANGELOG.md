@@ -1,3 +1,11 @@
+## [1.101.0-devel.2](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.1...v1.101.0-devel.2) (2026-12-31)
+
+### Bug Fixes
+
+* **ip_ipsec_key:** accept only key sizes that RouterOS can generate ([8536690](https://github.com/the-maldridge/terraform-provider-routeros/commit/8536690fc1f5b0a37c5f50a9793a5b4637f4f1be))
+* **ip_ipsec_key:** rename a key without sending its size ([2f0e364](https://github.com/the-maldridge/terraform-provider-routeros/commit/2f0e364c5ff53257ef4d3c55a97e637b35c57cff))
+* **ip_ipsec_key:** use the RSA key menu of RouterOS 7.20 and later ([e08c840](https://github.com/the-maldridge/terraform-provider-routeros/commit/e08c840b1489e6d44b4226f5c87bf4c2a201caba))
+
 ## [1.101.0-devel.1](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.100.1-devel.16...v1.101.0-devel.1) (2026-12-29)
 
 ### Features
