@@ -1,3 +1,9 @@
+## [1.101.0-devel.6](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.5...v1.101.0-devel.6) (2026-12-31)
+
+### Bug Fixes
+
+* **ipv6:** add fields RouterOS reports for address, pool and DHCP server ([8f2e1a2](https://github.com/the-maldridge/terraform-provider-routeros/commit/8f2e1a28dcbfdfd9b1985bf869cb0933573c6c5d))
+
 ## [1.101.0-devel.5](https://github.com/the-maldridge/terraform-provider-routeros/compare/v1.101.0-devel.4...v1.101.0-devel.5) (2026-12-31)
 
 ### Bug Fixes
